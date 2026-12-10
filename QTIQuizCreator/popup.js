@@ -276,14 +276,29 @@ Important notes:
       return;
     }
 
+    let quizData;
     try {
-      // Parse JSON to validate
-      const quizData = JSON.parse(jsonContent);
+      quizData = parseQuizJSON(jsonContent);
+    } catch (error) {
+      showError('Invalid JSON content: ' + error.message);
+      return;
+    }
+
+    const problems = validateQuiz(quizData);
+    if (problems.length) {
+      const shown = problems.slice(0, 5).join('\n');
+      const more = problems.length > 5 ? `\n…and ${problems.length - 5} more.` : '';
+      showError('Please fix the quiz JSON:\n' + shown + more);
+      return;
+    }
+
+    try {
+      const identifier = toIdentifier(quizName);
 
       // Generate XML files
-      const assessmentXML = generateAssessmentXML(quizData, quizName);
+      const assessmentXML = generateAssessmentXML(quizData, identifier);
       const manifestXML = generateManifestXML();
-      const metaXML = generateMetaXML(quizData, quizName);
+      const metaXML = generateMetaXML(quizData, identifier);
 
       // Create zip file
       const zip = new JSZip();
@@ -298,19 +313,130 @@ Important notes:
       const url = URL.createObjectURL(zipBlob);
       chrome.downloads.download({
         url: url,
-        filename: `${quizName}.zip`,
+        filename: `${toFileName(quizName)}.zip`,
         saveAs: true
       });
 
       // Hide any previous errors
       hideError();
     } catch (error) {
-      showError('Invalid JSON content: ' + error.message);
+      showError('Could not create the quiz file: ' + error.message);
     }
   });
 
+  // Parse pasted JSON, tolerating ```json fences and text around the object
+  function parseQuizJSON(raw) {
+    let text = raw.trim();
+    const fenced = text.match(/^```[\w-]*\s*\n([\s\S]*?)\n?```\s*$/);
+    if (fenced) {
+      text = fenced[1].trim();
+    }
+    try {
+      return JSON.parse(text);
+    } catch (error) {
+      const start = text.indexOf('{');
+      const end = text.lastIndexOf('}');
+      if (start !== -1 && end > start) {
+        try {
+          return JSON.parse(text.slice(start, end + 1));
+        } catch (_) {
+          // fall through to the original error
+        }
+      }
+      throw error;
+    }
+  }
+
+  // Check the quiz shape; normalizes option markers and feedback in place
+  function validateQuiz(quizData) {
+    const problems = [];
+    if (!quizData || typeof quizData !== 'object' || Array.isArray(quizData)) {
+      return ['The JSON must be an object with "title", "description" and "questions".'];
+    }
+    if (typeof quizData.title !== 'string' || !quizData.title.trim()) {
+      problems.push('"title" is missing or empty.');
+    }
+    if (quizData.description == null) {
+      quizData.description = '';
+    } else if (typeof quizData.description !== 'string') {
+      problems.push('"description" must be text.');
+    }
+    if (!Array.isArray(quizData.questions) || quizData.questions.length === 0) {
+      problems.push('"questions" must be a non-empty list.');
+      return problems;
+    }
+
+    quizData.questions.forEach((question, qi) => {
+      const label = `Question ${qi + 1}`;
+      if (!question || typeof question.question !== 'string' || !question.question.trim()) {
+        problems.push(`${label}: "question" text is missing.`);
+        return;
+      }
+      if (!Array.isArray(question.options) || question.options.length < 2) {
+        problems.push(`${label}: needs at least 2 options.`);
+        return;
+      }
+      let correctCount = 0;
+      question.options.forEach((option, oi) => {
+        if (!Array.isArray(option) || typeof option[0] !== 'string' || !option[0].trim()) {
+          problems.push(`${label}, option ${oi + 1}: must be ["text", "*" or "", "feedback"].`);
+          return;
+        }
+        option[1] = typeof option[1] === 'string' ? option[1].trim() : '';
+        if (option[1] === '*') {
+          correctCount++;
+        } else if (option[1] !== '') {
+          problems.push(`${label}, option ${oi + 1}: second item must be "*" or "".`);
+        }
+        option[2] = typeof option[2] === 'string' ? option[2] : '';
+      });
+      if (correctCount !== 1) {
+        problems.push(`${label}: must have exactly 1 correct option marked "*" (found ${correctCount}).`);
+      }
+    });
+    return problems;
+  }
+
+  // QTI identifiers: letters, digits, underscore and hyphen only
+  function toIdentifier(name) {
+    const id = name.replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
+    return /^[A-Za-z_]/.test(id) ? id : `quiz_${id || 'export'}`;
+  }
+
+  // Characters Chrome's downloads API rejects in file names
+  function toFileName(name) {
+    return name.replace(/[\\/:*?"<>|~]+/g, '_').replace(/^[.\s]+|[.\s]+$/g, '') || 'quiz';
+  }
+
+  function escapeXml(text) {
+    return String(text)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+  }
+
+  function escapeHtml(text) {
+    return String(text)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function shuffle(items) {
+    const copy = items.slice();
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  }
+
   function showError(message) {
     errorDiv.textContent = message;
+    errorDiv.style.whiteSpace = 'pre-line';
     errorDiv.style.display = 'block';
   }
 
@@ -319,46 +445,33 @@ Important notes:
   }
 
   function generateAssessmentXML(quizData, identifier) {
-    // Function to detect and format code blocks
-    function formatQuestionText(text) {
-      // Check if the text contains code blocks
-      if (text.includes('```')) {
-        // Split the text by code blocks
-        const parts = text.split(/```(\w*)\n([\s\S]*?)```/);
-        let formattedText = '';
-        
-        for (let i = 0; i < parts.length; i++) {
-          if (i % 3 === 0) {
-            // Regular text
-            formattedText += parts[i];
-          } else if (i % 3 === 1) {
-            // Language identifier
-            const language = parts[i] || 'text';
-            const code = parts[i + 1];
-            formattedText += `<pre><code class="language-${language}">${code}</code></pre>`;
-            i++; // Skip the code part as we've already used it
-          }
-        }
-        
-        return `<mattext texttype="text/html"><![CDATA[${formattedText}]]></mattext>`;
+    // Plain text becomes escaped HTML paragraphs; ```lang fences become <pre><code>
+    function formatRichText(text) {
+      const plain = segment => {
+        const trimmed = segment.trim();
+        return trimmed ? `<p>${escapeHtml(trimmed).replace(/\r?\n/g, '<br>')}</p>` : '';
+      };
+      const fence = /```([\w+#.-]*)[^\S\r\n]*\r?\n?([\s\S]*?)```/g;
+      let html = '';
+      let last = 0;
+      let match;
+      while ((match = fence.exec(text)) !== null) {
+        html += plain(text.slice(last, match.index));
+        const language = escapeHtml(match[1] || 'text');
+        const code = escapeHtml(match[2].replace(/\r?\n$/, ''));
+        html += `<pre><code class="language-${language}">${code}</code></pre>`;
+        last = fence.lastIndex;
       }
-      
-      // If no code blocks, return regular text
-      return `<mattext texttype="text/html"><![CDATA[<p>${text}</p>]]></mattext>`;
+      html += plain(text.slice(last));
+      // Escaped HTML cannot contain "]]>", so the CDATA section stays intact
+      return `<mattext texttype="text/html"><![CDATA[${html}]]></mattext>`;
     }
 
-    // Restructure questions to ensure the correct answer is always the first option
-    quizData.questions = quizData.questions.map(question => {
-      let correctOptionIndex = question.options.findIndex(option => option[1] === "*");
-      if (correctOptionIndex !== -1) {
-        [question.options[0], question.options[correctOptionIndex]] = [question.options[correctOptionIndex], question.options[0]];
-      }
-      return question;
-    });
+    const pad = n => String(n).padStart(2, '0');
 
     let xmlContent = `<?xml version="1.0" encoding="UTF-8"?>
 <questestinterop xmlns="http://www.imsglobal.org/xsd/ims_qtiasiv1p2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.imsglobal.org/xsd/ims_qtiasiv1p2 http://www.imsglobal.org/xsd/ims_qtiasiv1p2p1.xsd">
-  <assessment ident="assessment" title="${quizData.title}">
+  <assessment ident="assessment" title="${escapeXml(quizData.title)}">
     <qtimetadata>
       <qtimetadatafield>
         <fieldlabel>cc_maxattempts</fieldlabel>
@@ -369,34 +482,42 @@ Important notes:
 
     // Generate questions
     quizData.questions.forEach((question, index) => {
-      const questionId = `${identifier}_qno_${String(index + 1).padStart(2, '0')}`;
-      const choices = question.options.map((option, i) => {
-        return `
-              <response_label ident="${questionId}_choice_${String(i + 1).padStart(2, '0')}">
+      const questionId = `${identifier}_qno_${pad(index + 1)}`;
+      // Shuffle so the correct answer lands in a random position, not where the AI put it
+      const options = shuffle(question.options).map((option, i) => ({
+        id: `${questionId}_choice_${pad(i + 1)}`,
+        text: option[0],
+        correct: option[1] === '*',
+        feedback: option[2]
+      }));
+      const correct = options.find(option => option.correct);
+
+      const choices = options.map(option => `
+              <response_label ident="${option.id}">
                 <material>
-                  <mattext texttype="text/html"><![CDATA[<p>${option[0]}</p>]]></mattext>
+                  ${formatRichText(option.text)}
                 </material>
-              </response_label>`;
-      }).join("\n");
+              </response_label>`).join('\n');
 
-      const correctAnswers = question.options
-        .filter(option => option[1] === "*")
-        .map((option, i) => `<varequal respident="response1">${questionId}_choice_${String(i + 1).padStart(2, '0')}</varequal>`)
-        .join("\n");
+      const feedbackConditions = options.filter(option => option.feedback.trim()).map(option => `
+          <respcondition continue="Yes">
+            <conditionvar>
+              <varequal respident="response1">${option.id}</varequal>
+            </conditionvar>
+            <displayfeedback feedbacktype="Response" linkrefid="${option.id}_fb"/>
+          </respcondition>`).join('\n');
 
-      const feedbacks = question.options.map((option, i) => {
-        return `
-        <itemfeedback ident="${questionId}_choice_${String(i + 1).padStart(2, '0')}_fb">
+      const feedbacks = options.filter(option => option.feedback.trim()).map(option => `
+        <itemfeedback ident="${option.id}_fb">
           <flow_mat>
             <material>
-              <mattext texttype="text/html"><![CDATA[<p>${option[2]}</p>]]></mattext>
+              ${formatRichText(option.feedback)}
             </material>
           </flow_mat>
-        </itemfeedback>`;
-      }).join("\n");
+        </itemfeedback>`).join('\n');
 
       xmlContent += `
-      <item ident="${questionId}" title="Question">
+      <item ident="${questionId}" title="Question ${index + 1}">
         <itemmetadata>
           <qtimetadata>
             <qtimetadatafield>
@@ -409,7 +530,7 @@ Important notes:
             </qtimetadatafield>
             <qtimetadatafield>
               <fieldlabel>original_answer_ids</fieldlabel>
-              <fieldentry>${question.options.map((_, i) => `${questionId}_choice_${String(i + 1).padStart(2, '0')}`).join(",")}</fieldentry>
+              <fieldentry>${options.map(option => option.id).join(',')}</fieldentry>
             </qtimetadatafield>
             <qtimetadatafield>
               <fieldlabel>assessment_question_identifierref</fieldlabel>
@@ -419,7 +540,7 @@ Important notes:
         </itemmetadata>
         <presentation>
           <material>
-            ${formatQuestionText(question.question)}
+            ${formatRichText(question.question)}
           </material>
           <response_lid ident="response1" rcardinality="Single">
             <render_choice>
@@ -431,16 +552,10 @@ Important notes:
           <outcomes>
             <decvar maxvalue="100" minvalue="0" varname="SCORE" vartype="Decimal"/>
           </outcomes>
-          ${question.options.filter(option => option[1] !== "*").map((_, i) => `
-          <respcondition continue="Yes">
-            <conditionvar>
-              <varequal respident="response1">${questionId}_choice_${String(i + 1).padStart(2, '0')}</varequal>
-            </conditionvar>
-            <displayfeedback feedbacktype="Response" linkrefid="${questionId}_choice_${String(i + 1).padStart(2, '0')}_fb"/>
-          </respcondition>`).join("\n")}
+          ${feedbackConditions}
           <respcondition continue="No">
             <conditionvar>
-              ${correctAnswers}
+              <varequal respident="response1">${correct.id}</varequal>
             </conditionvar>
             <setvar action="Set" varname="SCORE">100</setvar>
           </respcondition>
@@ -504,8 +619,8 @@ Important notes:
   function generateMetaXML(quizData, identifier) {
     return `<?xml version="1.0" encoding="UTF-8"?>
 <quiz identifier="${identifier}" xmlns="http://canvas.instructure.com/xsd/cccv1p0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://canvas.instructure.com/xsd/cccv1p0 https://canvas.instructure.com/xsd/cccv1p0.xsd">
-  <title>${quizData.title}</title>
-  <description>&lt;p&gt;${quizData.description}&lt;/p&gt;</description>
+  <title>${escapeXml(quizData.title)}</title>
+  <description>${escapeXml(quizData.description.trim() ? `<p>${escapeHtml(quizData.description.trim())}</p>` : '')}</description>
   <shuffle_answers>false</shuffle_answers>
   <scoring_policy>keep_highest</scoring_policy>
   <hide_results></hide_results>
@@ -527,7 +642,7 @@ Important notes:
   <only_visible_to_overrides>false</only_visible_to_overrides>
   <module_locked>false</module_locked>
   <assignment identifier="${identifier}">
-    <title>${quizData.title}</title>
+    <title>${escapeXml(quizData.title)}</title>
     <due_at/>
     <lock_at/>
     <unlock_at/>

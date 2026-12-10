@@ -176,7 +176,8 @@ Important notes:
 3. Only one option should be marked as correct (with "*")
 4. The feedback should explain why the option is correct or incorrect
 5. Questions should be clear and directly related to the content
-6. Options should be plausible and well-distributed`;
+6. Options should be plausible and well-distributed
+7. Put any code in a fenced block with its language, e.g. \`\`\`python ... \`\`\` (write \\n for line breaks inside JSON strings)`;
 
     promptText.innerHTML = prompt;
     highlightJSON();
@@ -617,6 +618,8 @@ Important notes:
   }
 
   function generateMetaXML(quizData, identifier) {
+    // Each question is worth 1 point (see points_possible in assessment.xml)
+    const totalPoints = quizData.questions.length.toFixed(1);
     return `<?xml version="1.0" encoding="UTF-8"?>
 <quiz identifier="${identifier}" xmlns="http://canvas.instructure.com/xsd/cccv1p0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://canvas.instructure.com/xsd/cccv1p0 https://canvas.instructure.com/xsd/cccv1p0.xsd">
   <title>${escapeXml(quizData.title)}</title>
@@ -625,7 +628,7 @@ Important notes:
   <scoring_policy>keep_highest</scoring_policy>
   <hide_results></hide_results>
   <quiz_type>assignment</quiz_type>
-  <points_possible>10.0</points_possible>
+  <points_possible>${totalPoints}</points_possible>
   <require_lockdown_browser>false</require_lockdown_browser>
   <require_lockdown_browser_for_results>false</require_lockdown_browser_for_results>
   <require_lockdown_browser_monitor>false</require_lockdown_browser_monitor>
@@ -653,7 +656,7 @@ Important notes:
     <quiz_identifierref>${identifier}</quiz_identifierref>
     <allowed_extensions></allowed_extensions>
     <has_group_category>false</has_group_category>
-    <points_possible>10.0</points_possible>
+    <points_possible>${totalPoints}</points_possible>
     <grading_type>points</grading_type>
     <all_day>false</all_day>
     <submission_types>online_quiz</submission_types>

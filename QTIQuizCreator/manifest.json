@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "QTIQuiz Creator",
   "version": "0.3",
-  "description": "Create quizzes for Canvas using AI tools like ChatGPT. Generate JSON, convert to QTI, and import. No images/code/math support.",
+  "description": "Create Canvas quizzes with AI tools like ChatGPT: generate JSON, convert to QTI, import. Supports code blocks; no images or math.",
   "author": "Keshav Bhandari",
   "homepage_url": "https://github.com/keshavbhandari/QTIQuiz-Creator",
   "action": {

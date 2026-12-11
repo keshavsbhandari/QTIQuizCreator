@@ -11,6 +11,7 @@ import { escapeHtml } from '../html';
 import { splitMath } from '../math';
 import { hydrateWidgets, HYDRATE_CSS, HIDDEN_ATTR, type Hydrated } from '../widgets/hydrate';
 import { setEditLook } from './edit-look';
+import { isQuizEditPage, showAllQuestions } from './edit-list';
 import { isTakePage, startLook, type LookChoice, type LookStore, type LookTheme } from './look';
 import { NOTICE_CLASS, NOTICE_END, NOTICE_HEAD } from '../widgets/notice';
 
@@ -39,6 +40,8 @@ ${HYDRATE_CSS}
 .qqc-ready { margin: 0 0 14px; padding: 10px 14px; border-radius: 10px; border: 1px solid #86efac; background: #f0fdf4; color: #14532d;
   font: 14px/1.45 system-ui, sans-serif; }
 .qqc-ready span { display: block; margin-top: 2px; font-size: 12px; color: #3f6b4f; }
+.qqc-kept-input { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; border: 0 !important; margin: 0 !important;
+  opacity: 0 !important; pointer-events: none !important; clip-path: inset(50%) !important; }
 `;
 
 function addPageStyle() {
@@ -388,6 +391,7 @@ function putRichEditor(textarea: HTMLTextAreaElement, place: RichPlace): () => v
     switcher.addEventListener('click', async () => {
       const toOurs = host.hasAttribute(HIDDEN_ATTR);
       localStorage.setItem(PLAIN_QUESTION_EDITOR_KEY, toOurs ? '0' : '1');
+      syncOptions();
       if (toOurs) {
         // Whatever was changed in Canvas's editor meanwhile comes along.
         const now = (await getCanvasEditor(textarea.id)) ?? textarea.value;
@@ -452,6 +456,100 @@ function dropClosedToggles() {
     drop();
     toggles.delete(textarea);
   }
+}
+
+// ---- each answer of a multiple choice (or multiple answers) question being edited ----
+
+/**
+ * The answers whose text can be rich: Canvas keeps HTML for these two kinds only. Canvas's own answer
+ * editor (its pencil) open on one is left to it.
+ */
+function optionRows(root: ParentNode): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(
+    'form.question_form .question:is(.multiple_choice_question, .multiple_answers_question) .form_answers .answer',
+  )).filter(row => !row.closest('#question_form_template, .question_form_template, #form_answer_template')
+    && !!row.querySelector('.select_answer input[name="answer_text"]')
+    && !row.querySelector('textarea[id^="editor-toggle-"]'));
+}
+
+/**
+ * An answer as Canvas keeps it: plain text, unless it has more than one line of plain words (an
+ * equation, formatting, code, a list), when it is HTML. Equations are LaTeX text, so they count as more.
+ */
+export function answerAsCanvasKeeps(html: string): { text: string; html: string } {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const nodes = Array.from(template.content.childNodes).filter(n => n.nodeType !== Node.TEXT_NODE || n.textContent!.trim());
+  const plainLine = nodes.length === 0 || (nodes.length === 1 && (nodes[0] as Element).tagName === 'P' && !(nodes[0] as Element).children.length);
+  const text = (template.content.textContent ?? '').replace(/\s+/g, ' ').trim();
+  return plainLine && !/\\\(|\\\[|\$\$/.test(text) ? { text, html: '' } : { text, html };
+}
+
+/** The answer editors on each answer, each with what takes it away again. */
+const options = new Map<HTMLElement, () => void>();
+
+/**
+ * Puts the answer editor on an answer, with all its tools, in place of Canvas's one-line box. Canvas
+ * reads an answer from that box (only while it can be seen) and from the HTML beside it: the box is kept,
+ * out of sight but there, and both are written as you type, so Update Question saves the answer.
+ */
+function enhanceOption(row: HTMLElement) {
+  if (options.has(row)) return;
+  const column = row.querySelector<HTMLElement>('.select_answer')!;
+  const input = column.querySelector<HTMLInputElement>('input[name="answer_text"]')!;
+  const shown = column.querySelector<HTMLElement>('.answer_html');
+  const kept = column.querySelector<HTMLInputElement>('input[name="answer_html"]');
+  const pencil = row.querySelector<HTMLElement>('.edit_html');
+  const host = document.createElement('div');
+  host.className = 'qqc-editor-host qqc-option-host';
+  input.after(host);
+  for (const type of ['click', 'keyup'] as const) host.addEventListener(type, e => e.stopPropagation());
+  const start = shown?.innerHTML.trim() || escapeHtml(input.value);
+  input.classList.add('qqc-kept-input');
+  input.tabIndex = -1;
+  input.setAttribute('aria-hidden', 'true');
+  // Canvas hides the box when the answer is HTML; kept in the page, it is read either way.
+  input.style.removeProperty('display');
+  shown?.setAttribute(HIDDEN_ATTR, '');
+  pencil?.setAttribute(HIDDEN_ATTR, '');
+
+  const editor = createAnswerEditor(host, {
+    content: start,
+    label: 'Answer text',
+    placeholder: 'Write the answer…  (type / for code, equations and tables)',
+    minHeight: 40,
+    mathAsText: true,
+    onChange: ed => {
+      const answer = answerAsCanvasKeeps(ed.canvasHtml());
+      input.value = answer.text;
+      if (shown) shown.innerHTML = answer.html;
+      if (kept) kept.value = answer.html;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    },
+  });
+  options.set(row, () => {
+    editor.destroy();
+    host.remove();
+    input.classList.remove('qqc-kept-input');
+    input.removeAttribute('tabindex');
+    input.removeAttribute('aria-hidden');
+    shown?.removeAttribute(HIDDEN_ATTR);
+    pencil?.removeAttribute(HIDDEN_ATTR);
+  });
+}
+
+/**
+ * Keeps an editor on each answer that can have one: answers taken away, or whose question is now of a
+ * kind without rich answers, lose theirs, and all do while the teacher has chosen Canvas's editor.
+ */
+function syncOptions() {
+  const plain = localStorage.getItem(PLAIN_QUESTION_EDITOR_KEY) === '1';
+  for (const [row, drop] of options) {
+    if (!plain && row.isConnected && row.closest('.question:is(.multiple_choice_question, .multiple_answers_question)')) continue;
+    drop();
+    options.delete(row);
+  }
+  if (!plain) optionRows(document).forEach(enhanceOption);
 }
 
 // ---- the page, kept up as Canvas draws more of it ----
@@ -530,7 +628,11 @@ export function enhanceCanvas(options: CanvasOptions) {
     questionTextBoxes(document).forEach(enhanceQuestionText);
     dropClosedToggles();
     toggleBoxes(document).forEach(enhanceToggle);
-    if (editLook !== null && document.querySelector('.question_holder > form.question_form')) setEditLook(document, editLook);
+    syncOptions();
+    if (editLook !== null && isQuizEditPage(document)) {
+      setEditLook(document, editLook);
+      if (editLook) showAllQuestions(document);
+    }
     look?.refresh();
   };
   run();
@@ -548,7 +650,7 @@ export function enhanceCanvas(options: CanvasOptions) {
   new MutationObserver(records => {
     if (queued) return;
     // Our own drawing changes the page too; only what Canvas adds is looked at again.
-    if (records.every(r => (r.target as Element).closest?.('qqc-interactive, .qqc-editor-host, .qqc-ready, [data-qqc-hidden], .qqc-rail, .qqc-dock, .qqc-panel'))) return;
+    if (records.every(r => (r.target as Element).closest?.('qqc-interactive, .qqc-editor-host, .qqc-ready, .qqc-list-bar, [data-qqc-hidden], .qqc-rail, .qqc-dock, .qqc-panel'))) return;
     queued = true;
     setTimeout(() => {
       queued = false;

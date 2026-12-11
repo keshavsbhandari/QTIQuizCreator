@@ -90,7 +90,8 @@ function composePage(): string {
     <main id="thread" style="padding:20px">
       <div data-chatgpt-assistant-response><div data-response-body><pre><code>${escape(BROKEN_JSON.replace('Broken', 'Old quiz'))}</code></pre></div></div>
     </main>
-    <form><div class="ProseMirror" contenteditable="true" id="composer" style="min-height:40px;border:1px solid #888"></div></form>
+    <form><div class="ProseMirror" contenteditable="true" id="composer" style="min-height:40px;border:1px solid #888"></div>
+      <button type="button" data-testid="send-button" onclick="window.sentCount = (window.sentCount || 0) + 1">Send</button></form>
   </body></html>`;
 }
 
@@ -326,7 +327,8 @@ test('from the panel, the prompt goes into the chat beside it, and the quiz in t
   const typed = await chat.locator('#composer').innerText();
   // Added after what was there, once, and not sent.
   expect(typed.startsWith('My notes:')).toBe(true);
-  const prompt = (await panel.locator('#promptText').textContent())!;
+  // The request, then the guides folded under it.
+  const prompt = `${await panel.locator('#promptText').textContent()} ${await panel.locator('#guidesText').textContent()}`;
   const squash = (text: string) => text.replace(/\s+/g, ' ').trim();
   expect(squash(typed)).toBe(squash(`My notes: ${prompt}`));
   await expect(panel.locator('.view-tab[data-view="quiz"]')).toHaveAttribute('aria-current', 'page');
@@ -606,6 +608,78 @@ test('beside a chat there is one button; the content script put in again does no
   await expect(panel.locator('#toast')).toContainText('The prompt is in Gemini');
   const typed = await chat.locator('#composer').innerText();
   expect(typed.split('Write a multiple-choice quiz').length - 1).toBe(1);
+  await chat.close();
+  await panel.close();
+});
+
+const IMAGE_QUIZ = JSON.stringify({
+  title: 'Shapes and sizes',
+  description: 'With a diagram and a picture',
+  questions: [
+    { question: 'Which angle is marked A?', options: [['30°', '*', 'Yes.'], ['60°', '', 'No.']], image: { type: 'diagram', shows: 'a triangle with angle A marked' } },
+    { question: 'About how many marbles are in the jar?', options: [['100', '*', 'Yes.'], ['1000', '', 'No.']], image: { type: 'picture', shows: 'a glass jar of marbles' } },
+    { question: 'What is two plus two?', options: [['4', '*', 'Yes.'], ['5', '', 'No.']] },
+  ],
+}, null, 2);
+
+const TRIANGLE = '<!-- question 1 -->\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400"><title>A triangle with angle A</title><rect width="600" height="400" fill="#fff"/><path d="M50 350 L550 350 L300 50 Z" stroke="#000" fill="none"/></svg>';
+
+test('a quiz with images: its diagrams come in the same reply, then the pictures are made one by one', async () => {
+  await worker.evaluate(() => chrome.storage.local.remove('qtiq:draft'));
+  const panel = await openApp();
+  const chat = await context.newPage();
+  await chat.goto('https://chatgpt.com/c/compose');
+  await expect(panel.locator('#sendToChat')).toHaveText('Add to ChatGPT');
+  await panel.locator('input[name="images"][value="pictures"]').check({ force: true });
+  await panel.locator('.more', { hasText: 'See and edit the prompt' }).locator('> summary').click();
+  await panel.locator('#guidesFold > summary').click();
+  await expect(panel.locator('#guidesText')).toContainText('"type": "picture"');
+  await panel.locator('#sendToChat').click();
+  await expect(panel.locator('#toast')).toContainText('The prompt is in ChatGPT');
+
+  // The JSON settles first; the diagram's code block comes after it in the same reply.
+  await chat.evaluate(([json, svg]) => {
+    const reply = document.createElement('div');
+    reply.setAttribute('data-chatgpt-assistant-response', '');
+    const quizPre = document.createElement('pre');
+    quizPre.append(Object.assign(document.createElement('code'), { textContent: json }));
+    reply.append(quizPre);
+    document.getElementById('thread')!.append(reply);
+    setTimeout(() => {
+      const svgPre = document.createElement('pre');
+      const code = Object.assign(document.createElement('code'), { textContent: svg!.slice(0, 40) });
+      svgPre.append(code);
+      reply.append(svgPre);
+      setTimeout(() => (code.textContent = svg!), 700);
+    }, 1800);
+  }, [IMAGE_QUIZ, TRIANGLE]);
+  await expect(panel.locator('#questions > li')).toHaveCount(3, { timeout: 10000 });
+  const first = panel.locator('#questions > li').nth(0);
+  await expect(first.locator('.image')).toHaveCount(1, { timeout: 10000 });
+  await expect(first.locator('.image input')).toHaveValue('A triangle with angle A');
+  const wanted = panel.locator('#wantedImages');
+  await expect(wanted).toContainText('Question 2 asks for a picture.');
+
+  // One click: the request for question 2 goes into the chat and is sent; the picture comes back.
+  await panel.evaluate(() => { chrome.permissions.request = () => Promise.resolve(true); });
+  await wanted.getByRole('button', { name: 'Make it in ChatGPT' }).click();
+  await expect(chat.locator('#composer')).toContainText('What the picture should show: a glass jar of marbles');
+  await expect.poll(() => chat.evaluate(() => (window as unknown as { sentCount?: number }).sentCount ?? 0)).toBe(1);
+  await expect(wanted).toContainText('Making the picture for question 2 in ChatGPT');
+  await chat.route('https://chatgpt.com/backend-api/estuary/content*', route => route.fulfill({ body: PICTURE, contentType: 'image/png' }));
+  await chat.evaluate(() => {
+    const img = document.createElement('img');
+    img.src = 'https://chatgpt.com/backend-api/estuary/content?id=file_2';
+    img.width = 300;
+    const div = document.createElement('div');
+    div.setAttribute('data-chatgpt-assistant-response', '');
+    div.append(img);
+    document.getElementById('thread')!.append(div);
+  });
+  await expect(panel.locator('#questions > li').nth(1).locator('.image')).toHaveCount(1, { timeout: 10000 });
+  await expect(panel.locator('#toast')).toContainText('All the images are in');
+  await expect(wanted).toBeHidden();
+  await expect(panel.locator('#questions > li').nth(2).locator('.image')).toHaveCount(0);
   await chat.close();
   await panel.close();
 });

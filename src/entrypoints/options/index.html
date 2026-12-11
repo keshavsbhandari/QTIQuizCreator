@@ -123,19 +123,21 @@
                   <label><input type="radio" name="level" value="advanced" /><span>Advanced</span></label>
                 </div>
               </div>
+              <div class="field">
+                <span class="label" id="imagesLabel">Images</span>
+                <div class="segmented" role="radiogroup" aria-labelledby="imagesLabel">
+                  <label><input type="radio" name="images" value="none" /><span>None</span></label>
+                  <label><input type="radio" name="images" value="diagrams" /><span>Diagrams</span></label>
+                  <label><input type="radio" name="images" value="pictures" /><span>Pictures or diagrams</span></label>
+                </div>
+                <p class="fine">Where they help. Diagrams come in the same reply, from any chat; pictures are made one by one afterwards in ChatGPT or Gemini.</p>
+              </div>
             </fieldset>
 
             <fieldset class="group">
               <legend>Kinds of questions</legend>
-              <div class="chips">
-                <label><input type="checkbox" name="kind" value="concepts" /><span>Concepts</span></label>
-                <label><input type="checkbox" name="kind" value="scenario" /><span>Apply to a scenario</span></label>
-                <label><input type="checkbox" name="kind" value="definitions" /><span>Definitions</span></label>
-                <label><input type="checkbox" name="kind" value="math" /><span>Math problems</span></label>
-                <label><input type="checkbox" name="kind" value="code-output" /><span>What does this code print?</span></label>
-                <label><input type="checkbox" name="kind" value="find-bug" /><span>Find the bug</span></label>
-                <label><input type="checkbox" name="kind" value="complete-code" /><span>Complete the code</span></label>
-              </div>
+              <div id="kindChips" class="kind-groups"></div>
+              <p class="fine">More than one kind mixes them across the quiz. Something else in mind? Say it under Extra.</p>
               <div class="row">
                 <div class="field" id="codeLanguageField">
                   <label for="codeLanguage">Code language</label>
@@ -162,6 +164,12 @@
             <div class="prompt-box">
               <pre id="promptText" class="prompt-text" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-multiline="true" aria-label="The prompt"></pre>
             </div>
+            <details id="guidesFold" class="guides-fold">
+              <summary>Guides for code, math, tables and images <span class="fine">sent with every prompt</span></summary>
+              <div class="prompt-box">
+                <pre id="guidesText" class="prompt-text" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-multiline="true" aria-label="The guides"></pre>
+              </div>
+            </details>
             <div id="promptEdited" class="prompt-edited" hidden>
               <span>You edited the prompt, so changes above no longer change it.</span>
               <button type="button" id="promptReset" class="small">Use the generated prompt</button>
@@ -307,6 +315,7 @@
             <button type="button" id="newQuiz" class="small quiet">New quiz</button>
           </div>
           <div id="orphans" class="orphans" hidden></div>
+          <div id="wantedImages" class="orphans wanted-images" hidden></div>
           <ol id="questions" class="questions"></ol>
           <p id="previewEmpty" class="empty">Paste a quiz in step 2 to see it here.</p>
           <input id="imageFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden />
@@ -362,16 +371,21 @@
             <li><strong>Check the preview.</strong> Fix small mistakes with <strong>Edit</strong>. To have the AI rewrite some questions, select them with <strong>Redo</strong> and click <strong>Redo in …</strong> at the top right: only those questions change. Point between two questions to ask the chat for a new one there. Every quiz is kept under <strong>Saved</strong>, with its settings; a downloaded zip can be opened there again. Add images, pick how code looks, and <strong>Try it</strong> as a student would.</li>
             <li><strong>Export.</strong> Download the zip and import it in Canvas under Settings → Import Course Content → QTI .zip file.</li>
           </ol>
+          <h3>Kinds of questions</h3>
+          <p>Pick any mix under <strong>Kinds of questions</strong>: ideas and words (concepts, scenarios, comparisons, steps in order, a short passage…), numbers and data (math problems, the wrong step in a worked solution, reading a table…), pictures (label a diagram, what is in the picture) and code (what it prints, the bug, the missing line, running time). <strong>Open-ended</strong> questions ask for a few sentences instead of options; they come with a model answer and become Canvas essay questions, which you grade by hand. Students see the model answer after they submit. The <strong>All features</strong> example has one question of every kind.</p>
+          <h3>The prompt and its guides</h3>
+          <p>Under <strong>See and edit the prompt</strong> is the request for your quiz, and folded under it, the <strong>guides</strong> for code, math, tables and images. The guides go with every prompt, whatever the subject, so a quiz that turns out to need an equation or code still comes back right. You can rewrite either part; <strong>Use the generated prompt</strong> puts both back.</p>
           <h3>Code</h3>
           <p>Code in <code>```python</code> … <code>```</code> fences is colored with the theme you pick, in questions, answers and feedback. Short code in single <code>`backticks`</code> is shown in a code font.</p>
           <h3>Equations and tables</h3>
           <p>Math is written in LaTeX: <code>\( … \)</code> inside a sentence, <code>$$ … $$</code> on a line of its own. The preview draws it as Canvas will. When editing a question, <strong>Insert…</strong> adds an equation where the cursor is: one line, lines lined up at <code>=</code>, on the left, centered or on the right, a system of equations, or a function with conditions. It also adds a table, written as <code>| a | b |</code> rows. Canvas draws the LaTeX with MathJax; if your Canvas shows the LaTeX itself instead, choose <strong>Equations in Canvas → As Canvas equation images</strong> in step 3 and download again.</p>
           <h3>Images</h3>
+          <p>Set <strong>Images</strong> in step 1 to have the AI add them where they help. <strong>Diagrams</strong> come in the same reply as the quiz, from any chat, and go onto their questions by themselves. With <strong>Pictures or diagrams</strong>, the questions that want a picture are listed above the preview; <strong>Make them</strong> asks the chat for each one in turn (ChatGPT or Gemini; Claude draws a diagram instead), and each lands on its question.</p>
           <p>Use <strong>Add image</strong> on a question in the preview. <strong>Upload a picture</strong> from your computer, or, with the panel beside a chat, have it made there: <strong>Make a picture</strong> (ChatGPT, Gemini) or <strong>Draw a diagram</strong> (any of them, as SVG). The chat gets that question and its answers; you say what to show and send it. What it makes comes back to that question by itself, and a newer one replaces it; each one in the reply also gets an <strong>Add to question N</strong> button. Images go inside the zip, and Canvas copies them into the course's Files when you import. Add a short description for students who use screen readers. Images stay attached as long as the question text does not change.</p>
           <h3>Good to know</h3>
           <ul>
             <li>The zip makes a Classic Quiz. Canvas can migrate it to New Quizzes afterwards.</li>
-            <li>Only multiple-choice questions with one correct answer are supported.</li>
+            <li>Questions are multiple choice with one correct answer, or open-ended (Canvas essay questions, graded by hand).</li>
             <li>The extension sends nothing anywhere. The prompt goes to a chat only when you add it there, or open one with it.</li>
             <li>On chatgpt.com, claude.ai and gemini.google.com the extension looks at code blocks in replies of chats it wrote into, to find quizzes. After you ask there for a picture, it also looks at the pictures in the reply. It reads nothing else there and keeps nothing until the quiz or picture comes to this panel. The first picture request asks Chrome to let it download pictures from where ChatGPT and Gemini keep them.</li>
           </ul>

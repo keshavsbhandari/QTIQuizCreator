@@ -111,6 +111,16 @@ export function questionCard(
   }
 
   const head = el('div', { className: 'question-head' }, el('span', {}, `Question ${index + 1}`));
+  if (!question.options.length) {
+    // Open-ended: a written answer, graded by hand; the model answer shows to students after they submit.
+    head.append(el('span', { className: 'open-tag' }, 'Written answer'));
+    const model = el('div', { className: 'canvas-html' });
+    model.innerHTML = question.answer?.trim() ? formatRichText(question.answer, render, language) : '<p><em>No model answer yet.</em></p>';
+    typesetMath(model);
+    const open = el('div', { className: 'open-answer' }, el('div', { className: 'open-label' }, 'Model answer · students see it after they submit'), model);
+    const item = el('li', { className: 'question open' }, head, body, open);
+    return { item, head };
+  }
   const item = el('li', { className: 'question' }, head, body, answers);
   return { item, head };
 }

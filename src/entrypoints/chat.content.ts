@@ -1,5 +1,5 @@
 import { svgIn, type ChatImageAnswer, type ChatImageMessage, type ImageKind } from '@/lib/chat-image';
-import { quizInText, SITE_NAMES, USER_SELECTOR, type ChatAnswer, type FoundQuiz, type InsertPromptMessage, type PingMessage, type ViewQuizMessage } from '@/lib/chat-quiz';
+import { diagramNumber, quizInText, SITE_NAMES, USER_SELECTOR, type ChatAnswer, type FoundQuiz, type InsertPromptMessage, type PingMessage, type ViewQuizMessage } from '@/lib/chat-quiz';
 
 // On ChatGPT, Claude and Gemini: the side panel puts its prompt in this page's message box, and the
 // quiz in the reply that follows goes to the panel by itself. From then on, in that conversation, each
@@ -32,13 +32,14 @@ export default defineContentScript({
       if (message?.type === 'qtiq:ping') {
         reply({ site });
       } else if (message?.type === 'qtiq:insert-prompt' && typeof message.text === 'string') {
-        void insertPrompt(message.text).then(ok => {
+        void insertPrompt(message.text).then(async ok => {
           if (ok && message.expect) {
             buttons.awaitImage(message.expect.kind, message.expect.label);
           } else if (ok) {
             buttons.awaitReply();
           }
-          reply({ site, ok });
+          const sent = ok && message.send ? await sendComposer() : undefined;
+          reply({ site, ok, sent });
         });
         return true;
       }
@@ -162,6 +163,31 @@ async function insertPrompt(text: string): Promise<boolean> {
   composer.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
   await tick();
   return took() || composer.innerText !== before;
+}
+
+const SEND_BUTTONS = [
+  'button[data-testid="send-button"]', '#composer-submit-button', 'button[aria-label="Send message" i]',
+  'button[aria-label="Send prompt" i]', 'button[aria-label="Send" i]', 'button.send-button',
+];
+
+/**
+ * Sends what is in the message box, as its send button would: only for the pictures the teacher asked
+ * for one after another (see the panel's picture queue). The button turns on once the page has seen
+ * the text, so it is waited for.
+ */
+async function sendComposer(): Promise<boolean> {
+  for (let i = 0; i < 40; i++) {
+    for (const selector of SEND_BUTTONS) {
+      for (const button of document.querySelectorAll<HTMLButtonElement>(selector)) {
+        if (button.offsetParent !== null && !button.disabled && button.getAttribute('aria-disabled') !== 'true') {
+          button.click();
+          return true;
+        }
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return false;
 }
 
 // ---- quiz buttons ----
@@ -442,14 +468,54 @@ class QuizButtons {
         this.waitTimer = window.setTimeout(() => this.checkReply(), 1000 - quiet + 50);
         return;
       }
+      // Diagrams come after the JSON in the same reply: wait for all of them to settle, or at most two
+      // minutes after the JSON did, then send what there is.
+      if (block.found.diagrams && !block.found.update) {
+        const diagrams = this.diagramBlocks(pre);
+        const lastChange = Math.max(block.changed, ...diagrams.map(d => d.block.changed));
+        const settled = Date.now() - lastChange >= 1500;
+        const all = new Set(diagrams.map(d => d.number)).size >= block.found.diagrams;
+        if (!(all && settled) && quiet < 120_000) {
+          this.waitTimer = window.setTimeout(() => this.checkReply(), 1000);
+          return;
+        }
+      }
       this.waiting = null;
-      this.send(block, true);
+      this.send(block, true, undefined, pre);
       return;
     }
   }
 
-  private send(block: Block, auto = false, button?: HTMLButtonElement) {
+  /** The ```svg blocks after this quiz's block, up to the next quiz, each marked for a question. */
+  private diagramBlocks(quizPre: HTMLElement): { number: number; svg: string; block: Block }[] {
+    const found: { number: number; svg: string; block: Block }[] = [];
+    let after = false;
+    for (const [pre, block] of this.blocks) {
+      if (pre === quizPre) {
+        after = true;
+        continue;
+      }
+      if (!after || !(quizPre.compareDocumentPosition(pre) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+        continue;
+      }
+      if (block.found) {
+        break;
+      }
+      const number = diagramNumber(block.text);
+      const svg = number ? svgIn(block.text) : null;
+      if (svg) {
+        found.push({ number, svg, block });
+      }
+    }
+    return found;
+  }
+
+  private send(block: Block, auto = false, button?: HTMLButtonElement, pre?: HTMLElement) {
     const message: ViewQuizMessage = { type: 'qtiq:view-quiz', json: block.text, site: this.site, auto, update: !!block.found?.update };
+    const quizPre = pre ?? [...this.blocks].find(([, b]) => b === block)?.[0];
+    if (quizPre && block.found?.diagrams && !block.found.update) {
+      message.diagrams = this.diagramBlocks(quizPre).map(({ number, svg }) => ({ number, svg }));
+    }
     try {
       chrome.runtime.sendMessage(message).catch(() => button && this.markStale(button));
     } catch {

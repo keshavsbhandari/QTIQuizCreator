@@ -2,16 +2,16 @@ import './style.css';
 import { createCodeRenderer, renderCodeBlock } from '@/lib/code-html';
 import { LANGUAGES } from '@/lib/highlight';
 import { addImage, listImages, removeImage, updateImage } from '@/lib/images';
-import { buildAddPrompt, buildImagePrompt, buildPrompt, buildRedoPrompt, chatLink, CHAT_SITES, CODE_KINDS, PRESET_FIELDS, QUIZ_LANGUAGES, splitDifficulty, type ChatSite, type PromptFields, type QuestionKind } from '@/lib/prompt';
+import { buildAddPrompt, buildImagePrompt, buildPromptParts, buildRedoPrompt, chatLink, CHAT_SITES, CODE_KINDS, PRESET_FIELDS, QUESTION_KINDS, QUIZ_LANGUAGES, splitDifficulty, type ChatSite, type PromptFields, type QuestionKind } from '@/lib/prompt';
 import { openProjectZip, unattachedImages } from '@/lib/qti';
 import { isAddAnswer, mergeAdd, mergeRedo } from '@/lib/redo';
 import { $, applyPageTheme, downloadQuizZip, el, exportSummary, fillSelect, PAGE_THEME_KEY, pageTheme, questionCard, renderStatusBox, setupCodeThemeSelect, toast } from '@/lib/ui';
 import { showShortcut } from '@/lib/shortcut';
 import { EXAMPLES, exampleFor, exampleKey, exampleName } from '@/lib/examples';
-import { IMAGE_DONE_KEY, IMAGE_HOSTS, IMAGE_WAIT_KEY, IMAGE_WAIT_MS, type ImageDone, type ImageKind, type PendingImage } from '@/lib/chat-image';
+import { cleanSvg, IMAGE_DONE_KEY, IMAGE_HOSTS, IMAGE_WAIT_KEY, IMAGE_WAIT_MS, svgTitle, type ImageDone, type ImageKind, type PendingImage } from '@/lib/chat-image';
 import { isChatUrl, SITE_NAMES, PANEL_KEY, REDO_KEY, type ChatAnswer, type InsertPromptMessage, type PanelQuiz, type PendingRedo, type PingMessage } from '@/lib/chat-quiz';
 import { openTry } from './try';
-import { createConfigDoc, type ConfigDoc } from './configdoc';
+import { createConfigDoc, imagesForKind, type ConfigDoc } from './configdoc';
 import { startTour, TOURED_KEY } from './tour';
 import { cleanSetup, DEFAULT_DRAFT, loadDraft, setupOf, loadLibrary, loadPresets, loadSettings, onDraftChanged, onLibraryChanged, onSettingsChanged, saveDraft, saveLibrary, savePresets, saveSettings, withSaved, type Draft, type Preset, type SavedQuiz, type SavedSetup, type Settings } from '@/lib/storage';
 import { parseQuizJSON, questionKey, quizToJson, validateQuiz } from '@/lib/quiz';
@@ -42,7 +42,7 @@ let problems: string[] = [];
 const objectUrls = new Map<string, string>();
 
 const TEXT_FIELDS = ['title', 'description', 'topic', 'focus', 'numQuestions', 'numOptions', 'extra'] as const;
-const RADIO_FIELDS = ['source', 'difficulty', 'level'] as const;
+const RADIO_FIELDS = ['source', 'difficulty', 'level', 'images'] as const;
 let presets: Preset[] = [];
 
 function renderer(): RenderCode {
@@ -130,16 +130,26 @@ function showView(view: string) {
 
 /** The prompt that goes to the chat: the teacher's own edit of it, or the one built from the settings. */
 function currentPrompt(): string {
-  return draft.promptEdit.trim() ? draft.promptEdit : buildPrompt(draft);
+  const built = buildPromptParts(draft);
+  const request = draft.promptEdit.trim() ? draft.promptEdit.trim() : built.request;
+  const guides = draft.guidesEdit.trim() ? draft.guidesEdit.trim() : built.guides;
+  return `${request}\n\n${guides}`;
 }
+
+const promptEdited = () => !!(draft.promptEdit.trim() || draft.guidesEdit.trim());
 
 function renderPrompt() {
   const box = $('promptText');
   // Not while it is being typed in: that would move the caret.
+  const built = buildPromptParts(draft);
   if (document.activeElement !== box) {
-    box.textContent = currentPrompt();
+    box.textContent = draft.promptEdit.trim() ? draft.promptEdit : built.request;
   }
-  $('promptEdited').hidden = !draft.promptEdit.trim();
+  const guides = $('guidesText');
+  if (document.activeElement !== guides) {
+    guides.textContent = draft.guidesEdit.trim() ? draft.guidesEdit : built.guides;
+  }
+  $('promptEdited').hidden = !promptEdited();
   $('topicField').hidden = draft.source !== 'topic';
   $('codeLanguageField').hidden = !draft.kinds.some(kind => CODE_KINDS.includes(kind));
   const n = Math.min(100, Math.max(1, Number.parseInt(draft.numQuestions, 10) || 10));
@@ -163,6 +173,22 @@ function setWriteMode(mode: string) {
   if (doc) {
     configDoc?.render();
   }
+}
+
+/** The form's kind checkboxes, grouped as the document's menu groups them. */
+function renderKindChips() {
+  const groups = new Map<string, HTMLElement>();
+  for (const kind of QUESTION_KINDS) {
+    let chips = groups.get(kind.group);
+    if (!chips) {
+      chips = el('div', { className: 'chips' });
+      groups.set(kind.group, chips);
+    }
+    const label = el('label', {}, el('input', { type: 'checkbox', name: 'kind', value: kind.value }), el('span', { textContent: kind.label[0]!.toUpperCase() + kind.label.slice(1) }));
+    label.title = kind.note;
+    chips.append(label);
+  }
+  $('kindChips').replaceChildren(...[...groups].map(([name, chips]) => el('div', { className: 'kind-group' }, el('span', { className: 'kind-group-name' }, name), chips)));
 }
 
 /** Puts the draft's step 1 values into the form and the document. */
@@ -199,7 +225,7 @@ function promptChanged() {
 function renderPresets(selected = '') {
   const select = $<HTMLSelectElement>('preset');
   const examples = el('optgroup');
-  examples.label = 'Examples: 10 questions on a topic';
+  examples.label = 'Examples: a quiz on a topic';
   examples.append(...EXAMPLES.map((example, i) => el('option', { value: exampleKey(i), textContent: exampleName(example) })));
   const saved = el('optgroup');
   saved.label = 'Your saved settings';
@@ -219,6 +245,7 @@ function applyPreset(name: string) {
     // An example fills in everything, title and topic too; the quiz and code languages stay as they are.
     Object.assign(draft, structuredClone(example.values));
     draft.promptEdit = '';
+    draft.guidesEdit = '';
     fillPromptForm();
     promptChanged();
     $('deletePreset').hidden = true;
@@ -231,6 +258,7 @@ function applyPreset(name: string) {
   }
   Object.assign(draft, structuredClone(preset.values));
   draft.promptEdit = '';
+  draft.guidesEdit = '';
   fillPromptForm();
   promptChanged();
   $('deletePreset').hidden = false;
@@ -313,14 +341,18 @@ function renderChatHint() {
 
 /** Puts text in the message box of the chat in front; false if that did not work. */
 async function insertInChat(text: string, expect?: InsertPromptMessage['expect']): Promise<boolean> {
+  return !!(await putInChat(text, expect))?.ok;
+}
+
+/** Puts text in the chat's message box, and sends it if asked; the chat's answer, or null. */
+async function putInChat(text: string, expect?: InsertPromptMessage['expect'], send = false): Promise<ChatAnswer | null> {
   if (!chatTab) {
-    return false;
+    return null;
   }
   try {
-    const answer = (await chrome.tabs.sendMessage(chatTab.id, { type: 'qtiq:insert-prompt', text, expect } satisfies InsertPromptMessage)) as ChatAnswer;
-    return !!answer?.ok;
+    return (await chrome.tabs.sendMessage(chatTab.id, { type: 'qtiq:insert-prompt', text, expect, send } satisfies InsertPromptMessage)) as ChatAnswer;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -516,6 +548,7 @@ function renderPreview() {
 
   renderQuizHead();
   renderRedo();
+  renderWantedImages();
   if (!quiz) {
     return;
   }
@@ -668,6 +701,146 @@ async function requestImage(key: string, index: number, kind: ImageKind) {
   renderPreview();
 }
 
+// ---- images that came with the quiz, and the ones still to make ----
+
+/** The diagrams from the quiz reply, put on their questions. */
+async function addDiagrams(diagrams: { number: number; svg: string }[], site: string) {
+  let added = 0;
+  for (const { number, svg } of diagrams) {
+    const question = quiz?.questions[number - 1];
+    if (!question) {
+      continue;
+    }
+    const clean = cleanSvg(svg);
+    if (!clean) {
+      continue;
+    }
+    const key = questionKey(question);
+    for (const old of images.filter(image => image.questionKey === key && image.source === 'chat')) {
+      await removeImage(old.id);
+      forgetImageUrl(old.id);
+    }
+    const file = new File([clean], `question-${number}.svg`, { type: 'image/svg+xml' });
+    await addImage(key, file, 'chat', svgTitle(clean) || question.image?.shows || '');
+    added++;
+  }
+  images = await listImages();
+  renderPreview();
+  updateExportNote();
+  keepQuiz();
+  if (added) {
+    const left = wantedImages().length;
+    toast(`The quiz from ${site} came with ${added} diagram${added === 1 ? '' : 's'}, now on ${added === 1 ? 'its question' : 'their questions'}.${left ? ` ${left} more image${left === 1 ? ' is' : 's are'} still to make: see above the questions.` : ''}`);
+  }
+}
+
+interface QueuedImage {
+  key: string;
+  kind: ImageKind;
+  shows: string;
+}
+
+/** Images being made one after another in the chat, first in line first; null when none. */
+let imageQueue: QueuedImage[] | null = null;
+
+/** Questions whose JSON asked for an image they do not have yet. */
+function wantedImages(): { index: number; key: string; type: 'diagram' | 'picture'; shows: string }[] {
+  if (!quiz) {
+    return [];
+  }
+  return quiz.questions.flatMap((question, index) => {
+    const key = questionKey(question);
+    return question.image && !images.some(image => image.questionKey === key)
+      ? [{ index, key, type: question.image.type, shows: question.image.shows }]
+      : [];
+  });
+}
+
+const numberList = (numbers: number[]) => numbers.length === 1 ? `${numbers[0]}` : `${numbers.slice(0, -1).join(', ')} and ${numbers.at(-1)}`;
+
+function renderWantedImages() {
+  const box = $('wantedImages');
+  const wanted = wantedImages();
+  box.hidden = !quiz || (!wanted.length && !imageQueue);
+  if (box.hidden) {
+    return;
+  }
+  if (imageQueue?.length) {
+    const head = quiz!.questions.findIndex(q => questionKey(q) === imageQueue![0]!.key);
+    const stop = el('button', { type: 'button', className: 'small', textContent: 'Stop' });
+    stop.addEventListener('click', () => {
+      stopImageQueue();
+      toast('Stopped. The images already made stay on their questions.');
+    });
+    box.replaceChildren(el('span', {}, `Making the ${imageQueue[0]!.kind} for question ${head + 1} in ${chatTab?.site ?? 'the chat'}… ${imageQueue.length - 1 ? `${imageQueue.length - 1} more after it.` : 'The last one.'}`), stop);
+    return;
+  }
+  const numbers = wanted.map(w => w.index + 1);
+  const what = wanted.every(w => w.type === 'diagram') ? 'a diagram' : wanted.every(w => w.type === 'picture') ? 'a picture' : 'an image';
+  const text = `${wanted.length === 1 ? 'Question' : 'Questions'} ${numberList(numbers)} ${wanted.length === 1 ? 'asks' : 'ask'} for ${what}.`;
+  if (!chatTab) {
+    box.replaceChildren(el('span', {}, `${text} Open the app in the side panel beside ChatGPT or Gemini (or Claude, for diagrams) to make ${wanted.length === 1 ? 'it' : 'them'} there.`));
+    return;
+  }
+  const claude = chatTab.site === 'Claude';
+  const pictures = wanted.some(w => w.type === 'picture');
+  const make = el('button', { type: 'button', className: 'small', textContent: `Make ${wanted.length === 1 ? 'it' : 'them'} in ${chatTab.site}` });
+  make.addEventListener('click', () => startImageQueue());
+  box.replaceChildren(
+    el('span', {}, `${text} ${claude && pictures ? 'Claude can’t make pictures, so it draws diagrams instead. ' : ''}One request goes to the chat at a time, and each image appears on its question.`),
+    make,
+  );
+}
+
+function startImageQueue() {
+  const wanted = wantedImages();
+  if (!chatTab || !wanted.length) {
+    return;
+  }
+  const claude = chatTab.site === 'Claude';
+  if (!claude && wanted.some(w => w.type === 'picture')) {
+    // Asked now, while the click counts: ChatGPT and Gemini may keep a picture on another site.
+    chrome.permissions?.request({ origins: IMAGE_HOSTS }).catch(() => undefined);
+  }
+  imageQueue = wanted.map(w => ({ key: w.key, kind: claude ? 'diagram' : w.type, shows: w.shows }));
+  void nextQueuedImage();
+}
+
+function stopImageQueue() {
+  imageQueue = null;
+  renderWantedImages();
+}
+
+/** Asks the chat for the first image in line, and sends the request. */
+async function nextQueuedImage() {
+  const next = imageQueue?.[0];
+  const index = next && quiz ? quiz.questions.findIndex(q => questionKey(q) === next.key) : -1;
+  if (!next || index < 0 || !quiz || !chatTab) {
+    imageQueue?.shift();
+    if (imageQueue?.length) {
+      return nextQueuedImage();
+    }
+    stopImageQueue();
+    return;
+  }
+  const site = chatTab.site;
+  imageWait = { key: next.key, kind: next.kind, number: index + 1, at: Date.now() };
+  await chrome.storage.session.set({ [IMAGE_WAIT_KEY]: imageWait });
+  renderWantedImages();
+  const answer = await putInChat(buildImagePrompt(quiz, index, next.kind, next.shows), { kind: next.kind, label: `question ${index + 1}` }, true);
+  if (!answer?.ok) {
+    imageWait = null;
+    void chrome.storage.session.remove(IMAGE_WAIT_KEY);
+    stopImageQueue();
+    toast(`Could not reach the ${site} message box, so the images stopped. Click Make them to try again.`);
+    return;
+  }
+  if (!answer.sent) {
+    toast(`The request for question ${index + 1} is in the ${site} message box: press Send there.`);
+  }
+  renderPreview();
+}
+
 /** The background put a picture from the chat on a question (or could not). */
 async function takeChatImage(done: ImageDone | undefined) {
   if (!done || Date.now() - done.at > 60_000) {
@@ -675,6 +848,7 @@ async function takeChatImage(done: ImageDone | undefined) {
   }
   if (done.error) {
     toast(`The ${done.kind} from ${done.site} was not added: ${done.error}`);
+    stopImageQueue();
     return;
   }
   const before = new Set(images.map(image => image.id));
@@ -700,6 +874,19 @@ async function takeChatImage(done: ImageDone | undefined) {
   active = 'preview';
   renderFolds();
   document.querySelector('#questions > li.updated')?.scrollIntoView({ block: 'center' });
+  if (imageQueue?.[0]?.key === done.key) {
+    imageQueue.shift();
+    renderWantedImages();
+    if (imageQueue.length) {
+      toast(`Added the ${done.kind} to question ${index + 1}. Asking for the next one…`);
+      setTimeout(() => void nextQueuedImage(), 1500);
+      return;
+    }
+    imageQueue = null;
+    renderWantedImages();
+    toast('All the images are in. Describe each picture under it, for students who can’t see it.');
+    return;
+  }
   toast(`Added the ${done.kind} from ${done.site} to question ${index + 1}.${done.kind === 'picture' ? ' Describe it under the picture, for students who can’t see it.' : ''}`);
   setTimeout(() => {
     recentlyUpdated.clear();
@@ -1145,6 +1332,9 @@ function insertMenu(fallback: HTMLTextAreaElement): HTMLSelectElement {
 /** A question opened for editing: its text, its answers (the letter marks the correct one), and feedback. */
 function questionEditor(question: QuizQuestion, index: number): HTMLLIElement {
   const options: OptionTuple[] = structuredClone(question.options);
+  const open = options.length === 0;
+  const model = el('textarea', { className: 'grow', value: question.answer ?? '', rows: 3, placeholder: 'The model answer, or the points a full answer makes' });
+  model.setAttribute('aria-label', `Model answer for question ${index + 1}`);
   const text = el('textarea', { className: 'grow code-input', value: question.question, rows: 2 });
   text.setAttribute('aria-label', `Question ${index + 1} text`);
   // How the question will look, while it has equations or a table.
@@ -1203,7 +1393,10 @@ function questionEditor(question: QuizQuestion, index: number): HTMLLIElement {
 
   const save = () => {
     const next = structuredClone(quiz!);
-    next.questions[index] = { question: text.value, options: options.map(o => [o[0], o[1], o[2]]) };
+    // Anything else the question carries (an image the chat was asked for) stays.
+    next.questions[index] = open
+      ? { ...question, question: text.value, options: [], answer: model.value }
+      : { ...question, question: text.value, options: options.map(o => [o[0], o[1], o[2]]) };
     const result = validateQuiz(next);
     if (result.problems.length) {
       error.textContent = result.problems.map(p => p.replace(/^Question \d+(, option (\d+))?: /, (_, __, n) => (n ? `Answer ${String.fromCharCode(64 + Number(n))}: ` : ''))).join(' ');
@@ -1227,9 +1420,9 @@ function questionEditor(question: QuizQuestion, index: number): HTMLLIElement {
     el('p', { className: 'fine edit-tip' }, 'Code goes in ```python fences, short code in `backticks`, and math between \\( \\) or $$ $$.'),
     text,
     look,
-    el('div', { className: 'label' }, 'Answers: click a letter to mark the correct one'),
-    rows,
-    addAnswer,
+    ...(open
+      ? [el('div', { className: 'label' }, 'Model answer: what a full answer says. Students see it after they submit; you grade by hand.'), model]
+      : [el('div', { className: 'label' }, 'Answers: click a letter to mark the correct one'), rows, addAnswer]),
     error,
     editorButtons(save, remove),
   );
@@ -1524,7 +1717,7 @@ function exportName(): string {
 }
 
 function quizHasMath(q: Quiz): boolean {
-  return q.questions.some(question => hasMath(question.question) || question.options.some(o => hasMath(o[0]) || hasMath(o[2])));
+  return q.questions.some(question => hasMath(question.question) || hasMath(question.answer ?? '') || question.options.some(o => hasMath(o[0]) || hasMath(o[2])));
 }
 
 function updateExportNote() {
@@ -1628,6 +1821,9 @@ function takeChatQuiz(sent: PanelQuiz | undefined) {
   persistDraft();
   flushDraft();
   revalidate();
+  if (quiz && sent.diagrams?.length) {
+    void addDiagrams(sent.diagrams, sent.site || 'the chat');
+  }
   showView('quiz');
   previewFoldedByUser = false;
   active = 'preview';
@@ -1760,17 +1956,27 @@ async function init() {
   promptBox.addEventListener('input', () => {
     const text = promptBox.textContent ?? '';
     // Typed back to what the settings make: not an edit any more.
-    draft.promptEdit = text.trim() === buildPrompt(draft).trim() ? '' : text;
+    draft.promptEdit = text.trim() === buildPromptParts(draft).request.trim() ? '' : text;
     persistDraft();
-    $('promptEdited').hidden = !draft.promptEdit.trim();
+    $('promptEdited').hidden = !promptEdited();
   });
   promptBox.addEventListener('blur', renderPrompt);
+  const guidesBox = $('guidesText');
+  guidesBox.addEventListener('input', () => {
+    const text = guidesBox.textContent ?? '';
+    draft.guidesEdit = text.trim() === buildPromptParts(draft).guides.trim() ? '' : text;
+    persistDraft();
+    $('promptEdited').hidden = !promptEdited();
+  });
+  guidesBox.addEventListener('blur', renderPrompt);
   $('promptReset').addEventListener('click', () => {
     draft.promptEdit = '';
+    draft.guidesEdit = '';
     persistDraft();
     renderPrompt();
     toast('The prompt follows the settings again.');
   });
+  renderKindChips();
   fillPromptForm();
   for (const field of TEXT_FIELDS) {
     const input = $<HTMLInputElement | HTMLTextAreaElement>(field);
@@ -1790,6 +1996,10 @@ async function init() {
   for (const box of document.querySelectorAll<HTMLInputElement>('input[name="kind"]')) {
     box.addEventListener('change', () => {
       draft.kinds = [...document.querySelectorAll<HTMLInputElement>('input[name="kind"]:checked')].map(b => b.value as QuestionKind);
+      if (box.checked) {
+        draft.images = imagesForKind(box.value as QuestionKind, draft.images);
+        fillForm();
+      }
       promptChanged();
     });
   }

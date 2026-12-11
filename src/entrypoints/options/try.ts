@@ -34,6 +34,8 @@ interface QuestionState {
   tried: Set<number>;
   /** Answered for good: nothing more to pick. */
   done: boolean;
+  /** What was written, for an open-ended question. */
+  written: string;
 }
 
 function loadMemory(): TryMemory | null {
@@ -301,6 +303,7 @@ export function openTry(ctx: TryContext) {
       picked: null,
       tried: new Set<number>(),
       done: false,
+      written: '',
     }));
     current = 0;
     checks = 0;
@@ -376,6 +379,11 @@ export function openTry(ctx: TryContext) {
   function checkAll() {
     checks++;
     for (const [index, state] of states.entries()) {
+      if (!quiz.questions[index]!.options.length) {
+        // Written answers are not marked: checking shows the model answer.
+        state.done = true;
+        continue;
+      }
       if (state.done || state.picked === null) {
         continue;
       }
@@ -407,9 +415,42 @@ export function openTry(ctx: TryContext) {
     return choices.layout === 'one' ? choices.oneWrong === 'hint' : choices.allWrong === 'feedback';
   }
 
+  /** An open-ended question: written in a box; the model answer shows once it is done. */
+  function openBlock(index: number, code: RenderCode): HTMLElement {
+    const question = quiz.questions[index]!;
+    const state = states[index]!;
+    const box = el('textarea', { className: 'try-written', value: state.written, rows: 4, placeholder: 'Write your answer', disabled: state.done });
+    box.setAttribute('aria-label', `Your answer to question ${index + 1}`);
+    box.addEventListener('input', () => {
+      state.written = box.value;
+    });
+    const parts: Node[] = [
+      el('div', { className: 'question-head' }, el('span', {}, `Question ${index + 1}`), el('span', { className: 'open-tag' }, 'Written answer')),
+      rich(renderQuestionHtml(question, code, ctx.language, ctx.images(question))),
+      box,
+    ];
+    if (state.done) {
+      parts.push(el('p', { className: 'fine' }, 'Model answer (in Canvas, you grade this one by hand):'),
+        el('div', { className: 'try-feedback good' }, rich(formatRichText(question.answer?.trim() || 'No model answer.', code, ctx.language))));
+    } else if (!(choices.layout === 'all' && choices.allWrong === 'until-right')) {
+      const show = el('button', { type: 'button', className: 'small', textContent: 'Show the model answer' });
+      show.addEventListener('click', () => {
+        state.done = true;
+        const scroll = body.scrollTop;
+        render();
+        body.scrollTop = scroll;
+      });
+      parts.push(show);
+    }
+    return el('section', { className: `try-question${state.done && choices.allWrong === 'until-right' && checks ? ' right' : ''}` }, ...parts);
+  }
+
   function questionBlock(index: number, code: RenderCode): HTMLElement {
     const question = quiz.questions[index]!;
     const state = states[index]!;
+    if (!question.options.length) {
+      return openBlock(index, code);
+    }
     const untilRight = choices.layout === 'all' && choices.allWrong === 'until-right';
     const showAnswer = reveals(state, question);
     const options = el('div', { className: 'try-options' });
@@ -481,7 +522,7 @@ export function openTry(ctx: TryContext) {
       clock.setAttribute('aria-label', choices.time === 'timed' ? 'Time left' : 'Time taken');
       extra.push(clock);
     }
-    const answered = states.filter(s => s.done || s.picked !== null).length;
+    const answered = states.filter(s => s.done || s.picked !== null || s.written.trim()).length;
     extra.push(el('span', { className: 'try-step fine' }, choices.layout === 'one' ? `${current + 1} of ${n}` : `${answered} of ${n} answered`));
     const settings = el('button', { type: 'button', className: 'small quiet', textContent: 'Choices' });
     settings.addEventListener('click', () => {
@@ -530,17 +571,31 @@ export function openTry(ctx: TryContext) {
   }
 
   function renderResults() {
-    const n = quiz.questions.length;
+    // Written answers are graded by hand, so the score counts only the questions with options.
+    const n = quiz.questions.filter(q => q.options.length).length;
+    const written = quiz.questions.length - n;
     const right = states.filter((s, i) => isRight(quiz.questions[i]!, s.first)).length;
     headBar(timeUp ? 'Time’s up' : 'Results');
     const code = renderer();
     const summary = el('div', { className: 'try-score' },
       el('strong', {}, `${right} of ${n}`),
-      el('span', {}, `right on the first try${choices.time !== 'none' ? ` · ${formatClock(elapsed())}` : ''}${checks > 1 ? ` · ${checks} checks` : ''}`),
+      el('span', {}, `right on the first try${choices.time !== 'none' ? ` · ${formatClock(elapsed())}` : ''}${checks > 1 ? ` · ${checks} checks` : ''}${written ? ` · ${written} written, graded by hand` : ''}`),
     );
     const review = el('ol', { className: 'try-review' });
     quiz.questions.forEach((question, index) => {
       const state = states[index]!;
+      if (!question.options.length) {
+        const item = el('li', { className: 'written' },
+          el('div', { className: 'question-head' }, el('span', {}, `Question ${index + 1}`), el('span', { className: 'try-mark' }, 'Written answer')),
+          rich(renderQuestionHtml(question, code, ctx.language, ctx.images(question))),
+          el('p', { className: 'fine' }, 'Your answer:'),
+          el('p', { className: 'try-written-answer' }, state.written.trim() || 'Not answered'),
+          el('p', { className: 'fine' }, 'Model answer:'),
+          el('div', { className: 'try-feedback good' }, rich(formatRichText(question.answer?.trim() || 'No model answer.', code, ctx.language))),
+        );
+        review.append(item);
+        return;
+      }
       const good = isRight(question, state.first);
       const correct = question.options.findIndex(o => o[1] === '*');
       const item = el('li', { className: good ? 'good' : 'bad' },

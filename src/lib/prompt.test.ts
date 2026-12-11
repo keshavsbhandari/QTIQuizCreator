@@ -1,4 +1,4 @@
-import { buildPrompt, chatLink, DEFAULT_PROMPT_FIELDS, MAX_PROMPT_URL, splitDifficulty, WAIT_FOR_MATERIAL, WAIT_FOR_TEXT, wantsMath, type PromptFields } from './prompt';
+import { buildPrompt, chatLink, DEFAULT_PROMPT_FIELDS, MAX_PROMPT_URL, splitDifficulty, WAIT_FOR_MATERIAL, WAIT_FOR_TEXT, buildPromptParts, GUIDES_HEADING, imagesFor, QUESTION_KINDS, type PromptFields } from './prompt';
 import { cleanDraft, DEFAULT_DRAFT } from './storage';
 
 const build = (changes: Partial<PromptFields>) => buildPrompt({ ...DEFAULT_PROMPT_FIELDS, ...changes });
@@ -158,24 +158,45 @@ it('asks for the JSON in a code block, so copied code keeps its indentation', ()
 });
 
 it('asks the AI to trace code before writing options, only for code questions', () => {
-  expect(build({ kinds: ['code-output'] })).toContain('work out what the code really does, line by line');
-  expect(build({ kinds: ['concepts'] })).not.toContain('line by line');
+  expect(build({ kinds: ['code-output'] })).toContain('Trace the code line by line before writing the options');
+  // Generic: a quiz with no code kind may still get code from its extra instructions.
+  expect(build({ kinds: ['concepts'] })).toContain('line by line');
 });
 
 it('asks for JSON that parses, plain text, LaTeX for all math, every question in full and none that lean on the material', () => {
   const prompt = build({ numQuestions: '12' });
   expect(prompt).toContain('The JSON must parse');
   expect(prompt).toContain('no **bold**, headings, bullet lists, links, citations or source markers');
-  expect(prompt).toContain('Write all math as LaTeX, even one variable or exponent');
+  expect(prompt).toContain('write all math as LaTeX, even one variable or exponent');
   expect(prompt).toContain('Write all 12 questions in full');
   expect(prompt).toContain('students see only the question');
   expect(prompt).toContain('Markdown table');
 });
 
-it('adds the ways to lay out several lines of math only when the quiz has math', () => {
-  expect(build({ kinds: ['concepts'], topic: 'Python functions and linear search' })).not.toContain('begin{aligned}');
-  expect(build({ kinds: ['math'] })).toContain('\\begin{cases} for a system of equations');
-  expect(build({ kinds: ['concepts'], topic: 'Systems of equations' })).toContain('begin{aligned}');
-  expect(wantsMath({ kinds: [], title: 'Week 3', description: '', topic: 'Derivatives', focus: '', extra: '' })).toBe(true);
-  expect(wantsMath({ kinds: ['concepts'], title: 'The French Revolution', description: '', topic: '', focus: '', extra: '' })).toBe(false);
+it('sends the guides for code, math, tables with every prompt, whatever the subject', () => {
+  const { request, guides } = buildPromptParts({ ...DEFAULT_PROMPT_FIELDS, kinds: ['definitions'], topic: 'The French Revolution' });
+  expect(guides.startsWith(GUIDES_HEADING)).toBe(true);
+  for (const part of ['- Code:', 'line by line', '- Math:', '\\begin{cases} for a system of equations', '- Tables:']) {
+    expect(guides).toContain(part);
+  }
+  expect(guides).not.toContain('- Images:');
+  expect(request).not.toContain(GUIDES_HEADING);
+});
+
+it('asks for images when they are on, or when a picture kind needs them', () => {
+  expect(build({ images: 'diagrams' })).toContain('<!-- question N -->');
+  expect(build({ images: 'diagrams' })).not.toContain('"type": "picture"');
+  expect(build({ images: 'pictures' })).toContain('"type": "picture"');
+  expect(build({ images: 'diagrams' })).toContain('then the diagrams (see Images below)');
+  expect(imagesFor({ images: 'none', kinds: ['label-diagram'] })).toBe('diagrams');
+  expect(imagesFor({ images: 'none', kinds: ['identify-picture'] })).toBe('pictures');
+  expect(imagesFor({ images: 'none', kinds: ['concepts'] })).toBe('none');
+});
+
+it('has a line in the prompt for every kind of question', () => {
+  for (const kind of QUESTION_KINDS) {
+    const prompt = build({ kinds: [kind.value] });
+    expect(prompt.split('Kinds of questions')[1]!.split('\n')[1]!.length).toBeGreaterThan(30);
+  }
+  expect(new Set(QUESTION_KINDS.map(k => k.value)).size).toBe(QUESTION_KINDS.length);
 });

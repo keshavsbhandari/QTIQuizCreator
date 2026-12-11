@@ -1,5 +1,5 @@
 import { fixLatexDeep, repairJsonBackslashes } from './math';
-import type { Quiz } from './types';
+import type { ImageRequest, Quiz } from './types';
 
 /** The JSON format the AI is asked for; shown in the prompt and the help. */
 export const QUIZ_FORMAT_EXAMPLE = {
@@ -92,6 +92,13 @@ export function validateQuiz(input: string | unknown): Validation {
       problems.push(`${label}: the "question" text is missing.`);
       return;
     }
+    const noOptions = !Array.isArray(q.options) || q.options.length === 0;
+    if (noOptions && (typeof q.answer === 'string' || q.type === 'open')) {
+      // Open-ended: answered in writing, with a model answer in place of options.
+      const image = imageRequest(q.image);
+      quiz.questions.push({ question: q.question, options: [], answer: typeof q.answer === 'string' ? q.answer : '', ...(image ? { image } : {}) });
+      return;
+    }
     if (!Array.isArray(q.options) || q.options.length < 2) {
       problems.push(`${label}: needs at least 2 options.`);
       return;
@@ -122,10 +129,23 @@ export function validateQuiz(input: string | unknown): Validation {
     if (correct !== 1) {
       problems.push(`${label}: mark exactly 1 correct option with "*" (found ${correct}).`);
     }
-    quiz.questions.push({ question: q.question, options });
+    const image = imageRequest(q.image);
+    quiz.questions.push(image ? { question: q.question, options, image } : { question: q.question, options });
   });
 
   return { quiz: problems.length ? null : quiz, problems };
+}
+
+/** Open-ended: no options, a written answer graded by hand. */
+export const isOpen = (question: { options: unknown[] }) => question.options.length === 0;
+
+/** A question's "image": {"type", "shows"}, when it is one; anything else is left out. */
+function imageRequest(raw: unknown): ImageRequest | undefined {
+  const { type, shows } = (raw && typeof raw === 'object' ? raw : {}) as { type?: unknown; shows?: unknown };
+  if ((type !== 'diagram' && type !== 'picture') || typeof shows !== 'string') {
+    return undefined;
+  }
+  return { type, shows: shows.trim().slice(0, 500) };
 }
 
 /** Images are tied to a question by its text, so they survive re-pasting the same quiz. */
@@ -139,7 +159,11 @@ export function quizToJson(quiz: Quiz): string {
     {
       title: quiz.title,
       description: quiz.description,
-      questions: quiz.questions.map(q => ({ question: q.question, options: q.options.map(o => [o[0], o[1], o[2]]) })),
+      questions: quiz.questions.map(q => ({
+        question: q.question,
+        ...(isOpen(q) ? { answer: q.answer ?? '' } : { options: q.options.map(o => [o[0], o[1], o[2]]) }),
+        ...(q.image ? { image: q.image } : {}),
+      })),
     },
     null,
     2,

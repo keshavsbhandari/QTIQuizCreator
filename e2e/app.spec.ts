@@ -102,7 +102,7 @@ test('step 1 as a document: colored slots edit the same settings, and the prompt
   await expect(doc).toBeVisible();
   await expect(page.locator('#formView')).toBeHidden();
   const prompt = page.locator('#promptText');
-  await page.locator('.more', { hasText: 'See and edit the prompt' }).locator('summary').click();
+  await page.locator('.more', { hasText: 'See and edit the prompt' }).locator('> summary').click();
 
   // Text slots are typed in place; the prompt and the form follow.
   const title = doc.getByRole('textbox', { name: 'Quiz title' });
@@ -246,7 +246,7 @@ test('step 1 choices change the prompt and can be saved', async () => {
 
   await page.click('#deletePreset');
   await expect(page.locator('#preset optgroup')).toHaveCount(1);
-  await expect(page.locator('#preset option')).toHaveCount(11);
+  await expect(page.locator('#preset option')).toHaveCount(12);
 
   // An example fills in everything for one department, and cannot be deleted.
   await page.selectOption('#preset', { label: 'Biology: Cell Structure and Function' });
@@ -941,5 +941,79 @@ test('equations and tables: drawn in the preview, written for Canvas, and insert
   await page.getByLabel('Insert an equation or a table').selectOption({ label: 'Inline equation' });
   await expect(answer).toHaveValue('\\(f(x) = x + 2\\)\\( x^2 + 1 \\)');
   await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.close();
+});
+
+test('kinds of questions come in groups, a picture kind turns images on, and the guides fold under the prompt', async () => {
+  const page = await openApp();
+  await page.evaluate(() => chrome.storage.local.remove('qtiq:draft'));
+  await page.reload();
+  await expect(page.locator('body[data-ready="true"]')).toBeVisible();
+  await page.locator('.write-mode button[data-mode="doc"]').click();
+  await page.locator('[data-slot="add-kind"]').click();
+  const menu = page.locator('.slot-menu');
+  await expect(menu.locator('.slot-group')).toHaveText(['Ideas and words', 'Numbers and data', 'Pictures', 'Code']);
+  await menu.getByRole('option', { name: /label a diagram/ }).click();
+  await expect(page.locator('[data-slot="images"]')).toHaveText('diagrams where they help');
+  const prompt = page.locator('#promptText');
+  const guides = page.locator('#guidesText');
+  await page.locator('.more', { hasText: 'See and edit the prompt' }).locator('> summary').click();
+  await expect(prompt).toContainText('Diagram questions: show a diagram with parts marked');
+  await expect(prompt).not.toContainText('Guides (follow');
+  await expect(guides).toBeHidden();
+  await page.locator('#guidesFold > summary').click();
+  await expect(guides).toContainText('- Math: write all math as LaTeX');
+  await expect(guides).toContainText('<!-- question N -->');
+  // The guides can be rewritten too, and put back.
+  await guides.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' Keep diagrams simple.');
+  await expect(page.locator('#promptEdited')).toBeVisible();
+  await page.locator('#promptReset').click();
+  await expect(guides).not.toContainText('Keep diagrams simple.');
+  // The form shows the same kinds, grouped.
+  await page.locator('.write-mode button[data-mode="form"]').click();
+  await expect(page.locator('.kind-group-name')).toHaveText(['Ideas and words', 'Numbers and data', 'Pictures', 'Code']);
+  await expect(page.locator('input[name="kind"][value="label-diagram"]')).toBeChecked();
+  await expect(page.locator('input[name="images"][value="diagrams"]')).toBeChecked();
+  await page.close();
+});
+
+test('open-ended questions: a written answer with a model answer, in the preview, the editor and Try it', async () => {
+  const page = await openApp();
+  await page.evaluate(() => {
+    localStorage.setItem('qtiq:try', JSON.stringify({ choices: { time: 'none', layout: 'one', oneWrong: 'hint', allWrong: 'feedback' }, skipAsk: true }));
+  });
+  await paste(page, JSON.stringify({ title: 'Mixed', description: 'd', questions: [
+    { question: 'Which is a mammal?', options: [['Whale', '*', 'Yes.'], ['Shark', '', 'A fish.']] },
+    { question: 'Explain why whales are mammals.', answer: 'They breathe air, are warm-blooded and nurse their young.' },
+  ] }));
+  const open = page.locator('#questions > li').nth(1);
+  await expect(open.locator('.open-tag')).toHaveText('Written answer');
+  await expect(open.locator('.open-answer')).toContainText('They breathe air');
+  await expect(open.locator('.answers')).toHaveCount(0);
+
+  // The editor: a model answer in place of the answers.
+  await page.getByRole('button', { name: 'Edit question 2' }).click();
+  const model = page.getByLabel('Model answer for question 2');
+  await expect(model).toHaveValue('They breathe air, are warm-blooded and nurse their young.');
+  await expect(page.locator('.edit-options')).toHaveCount(0);
+  await model.fill('Air, warm blood, milk.');
+  await page.locator('#questions .editing').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#questions > li').nth(1).locator('.open-answer')).toContainText('Air, warm blood, milk.');
+  expect(JSON.parse(await page.locator('#json').inputValue()).questions[1]).toEqual({ question: 'Explain why whales are mammals.', answer: 'Air, warm blood, milk.' });
+
+  // Try it: a box to write in; the model answer once shown; the score counts the other question only.
+  await page.click('#tryQuiz');
+  const dialog = page.locator('dialog.try');
+  await dialog.locator('.try-option', { hasText: 'Whale' }).click();
+  await dialog.locator('.try-foot .main').click();
+  await dialog.getByLabel('Your answer to question 2').fill('They breathe air.');
+  await dialog.getByRole('button', { name: 'Show the model answer' }).click();
+  await expect(dialog.locator('.try-feedback')).toContainText('Air, warm blood, milk.');
+  await dialog.locator('.try-foot .main').click();
+  await expect(dialog.locator('.try-score strong')).toHaveText('1 of 1');
+  await expect(dialog.locator('.try-score')).toContainText('1 written, graded by hand');
+  await expect(dialog.locator('.try-review li.written')).toContainText('They breathe air.');
   await page.close();
 });

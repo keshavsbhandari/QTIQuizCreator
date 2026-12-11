@@ -2,7 +2,7 @@
 // Each asks for 10 questions on a topic, so the AI can write the quiz without any files.
 // Unlike a saved preset, an example also fills in the title, description, topic and focus.
 
-import type { PromptFields } from './prompt';
+import { QUESTION_KINDS, type PromptFields } from './prompt';
 
 export type ExampleValues = Omit<PromptFields, 'quizLanguage' | 'codeLanguage'> & Partial<Pick<PromptFields, 'codeLanguage'>>;
 
@@ -11,9 +11,28 @@ export interface Example {
   values: ExampleValues;
 }
 
-const TEN = { source: 'topic', numQuestions: '10', numOptions: '4' } as const;
+const TEN = { source: 'topic', numQuestions: '10', numOptions: '4', images: 'none' } as const;
 
 export const EXAMPLES: Example[] = [
+  {
+    department: 'All features',
+    // One question of every kind, so it has more than the other examples' ten: its prompt is too long for
+    // a link, so "Open in" copies it to paste; "Add to" beside the chat is not affected.
+    values: {
+      ...TEN,
+      numQuestions: '22',
+      title: 'Data Science Basics: Every Kind of Question',
+      description: 'A sample quiz with every kind of question, equations, code, a table, diagrams, a picture and written answers',
+      topic: 'Introductory data science: statistics, Python, tables and charts, and how data is collected and used',
+      focus: 'mean and standard deviation; a line through two points; Python loops and lists; reading a table and a chart; sampling and bias',
+      difficulty: 'balanced',
+      level: 'intro',
+      kinds: QUESTION_KINDS.map(k => k.value),
+      images: 'pictures',
+      codeLanguage: 'python',
+      extra: 'Write exactly one question of each kind above. Use each of these at least once: an equation in a sentence, steps lined up at =, a system of equations, a function with conditions, Python code, a table, two diagrams (a bar chart, a labeled scatter plot) and one picture.',
+    },
+  },
   {
     department: 'Computer Science',
     values: {
@@ -24,7 +43,7 @@ export const EXAMPLES: Example[] = [
       focus: 'off-by-one errors, range(), return vs print, scope of variables',
       difficulty: 'balanced',
       level: 'intro',
-      kinds: ['concepts', 'code-output', 'find-bug', 'complete-code'],
+      kinds: ['concepts', 'code-output', 'find-bug', 'complete-code', 'complexity'],
       codeLanguage: 'python',
       extra: 'Keep every code snippet under 10 lines.',
     },
@@ -39,7 +58,7 @@ export const EXAMPLES: Example[] = [
       focus: 'solving 2×2 and 3×3 systems by elimination and substitution; finding the wrong step in a worked solution; evaluating and reading piecewise functions; inequalities and their solution sets',
       difficulty: 'balanced',
       level: 'intermediate',
-      kinds: ['math', 'concepts', 'scenario'],
+      kinds: ['math', 'wrong-step', 'concepts', 'read-data'],
       extra: 'Write every formula as LaTeX. Show each system of equations as a cases block, each worked solution as an aligned block lined up at the = sign, and each piecewise function as a cases block with its conditions. Include one question with a table of values. Make wrong options the results of common mistakes.',
     },
   },
@@ -53,7 +72,8 @@ export const EXAMPLES: Example[] = [
       focus: 'free-body diagrams, net force, F = ma, action and reaction pairs, friction',
       difficulty: 'balanced',
       level: 'intro',
-      kinds: ['concepts', 'scenario', 'math'],
+      kinds: ['concepts', 'scenario', 'math', 'units'],
+      images: 'diagrams',
       extra: 'Include three short calculations with SI units, with the formulas as LaTeX. Use \\(g = 9.8\\ \\text{m/s}^2\\).',
     },
   },
@@ -67,7 +87,7 @@ export const EXAMPLES: Example[] = [
       focus: 'electronegativity, Lewis structures, VSEPR shapes, polarity',
       difficulty: 'balanced',
       level: 'intro',
-      kinds: ['concepts', 'definitions', 'scenario'],
+      kinds: ['concepts', 'definitions', 'scenario', 'units'],
       extra: 'Write chemical formulas as text with Unicode subscripts, such as H₂O and CO₂; write equations and calculations as LaTeX.',
     },
   },
@@ -81,7 +101,8 @@ export const EXAMPLES: Example[] = [
       focus: 'organelle functions, the cell membrane, differences between plant, animal and bacterial cells',
       difficulty: 'recall',
       level: 'intro',
-      kinds: ['concepts', 'definitions'],
+      kinds: ['concepts', 'definitions', 'label-diagram'],
+      images: 'diagrams',
       extra: '',
     },
   },
@@ -95,7 +116,7 @@ export const EXAMPLES: Example[] = [
       focus: 'causes, key inventions, factory work, urbanization, social reform',
       difficulty: 'balanced',
       level: 'intermediate',
-      kinds: ['concepts', 'scenario'],
+      kinds: ['concepts', 'cause-effect', 'order', 'open'],
       extra: 'Ask about causes and effects, not only dates and names.',
     },
   },
@@ -109,7 +130,7 @@ export const EXAMPLES: Example[] = [
       focus: 'metaphor, simile, personification, irony, foreshadowing, alliteration, imagery',
       difficulty: 'balanced',
       level: 'intro',
-      kinds: ['definitions', 'scenario'],
+      kinds: ['definitions', 'scenario', 'passage', 'open'],
       extra: 'For scenario questions, write a short original example sentence and ask which device it uses. Do not quote published works.',
     },
   },
@@ -123,7 +144,7 @@ export const EXAMPLES: Example[] = [
       focus: 'shifts vs movements along a curve, equilibrium, price controls, elasticity',
       difficulty: 'balanced',
       level: 'intro',
-      kinds: ['concepts', 'scenario'],
+      kinds: ['concepts', 'scenario', 'read-data'],
       extra: 'Use everyday markets, such as coffee, concert tickets and rent.',
     },
   },
@@ -137,7 +158,7 @@ export const EXAMPLES: Example[] = [
       focus: 'independent and dependent variables, correlation vs causation, sampling, ethics, validity',
       difficulty: 'challenging',
       level: 'intermediate',
-      kinds: ['concepts', 'scenario'],
+      kinds: ['concepts', 'scenario', 'compare'],
       extra: 'Describe a short made-up study in each scenario question.',
     },
   },
@@ -151,7 +172,7 @@ export const EXAMPLES: Example[] = [
       focus: 'the rights of medication administration, dosage calculation, allergies, reporting errors',
       difficulty: 'challenging',
       level: 'intermediate',
-      kinds: ['scenario', 'concepts'],
+      kinds: ['scenario', 'concepts', 'best-choice'],
       extra: 'Use realistic clinical scenarios without patient names. Include two dosage calculations.',
     },
   },

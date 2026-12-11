@@ -4,7 +4,7 @@
 
 import JSZip from 'jszip';
 import { escapeHtml, escapeXml } from './html';
-import { questionKey, quizToJson, validateQuiz } from './quiz';
+import { isOpen, questionKey, quizToJson, validateQuiz } from './quiz';
 import { equationImageMath, latexMath, type RenderMath } from './math';
 import { formatRichText } from './richtext';
 import type { Quiz, QuizImage, QuizQuestion, RenderCode } from './types';
@@ -132,6 +132,9 @@ export function buildAssessmentXML(quiz: Quiz, identifier: string, options: Expo
 
   const items = quiz.questions.map((question, index) => {
     const questionId = `${identifier}_qno_${pad(index + 1)}`;
+    if (isOpen(question)) {
+      return essayItem(question, index, questionId, options, packaged, math);
+    }
     // Shuffle so the correct answer is not always where the AI put it.
     const choices = shuffle(question.options, random).map(([text, marker, feedback], i) => ({
       id: `${questionId}_choice_${pad(i + 1)}`,
@@ -219,6 +222,69 @@ export function buildAssessmentXML(quiz: Quiz, identifier: string, options: Expo
     </section>
   </assessment>
 </questestinterop>`;
+}
+
+/** An open-ended question: a Canvas essay question, graded by hand; the model answer is its general feedback. */
+function essayItem(question: QuizQuestion, index: number, questionId: string, options: ExportOptions, packaged: Map<number, PackagedImage[]>, math: RenderMath): string {
+  const { renderCode, defaultLanguage, pointsPerQuestion } = options;
+  const images = (packaged.get(index) ?? []).map(p => ({ src: p.src, alt: p.image.alt }));
+  const answer = (question.answer ?? '').trim();
+  return `
+      <item ident="${questionId}" title="Question ${index + 1}">
+        <itemmetadata>
+          <qtimetadata>
+            <qtimetadatafield>
+              <fieldlabel>question_type</fieldlabel>
+              <fieldentry>essay_question</fieldentry>
+            </qtimetadatafield>
+            <qtimetadatafield>
+              <fieldlabel>points_possible</fieldlabel>
+              <fieldentry>${pointsPerQuestion}</fieldentry>
+            </qtimetadatafield>
+            <qtimetadatafield>
+              <fieldlabel>original_answer_ids</fieldlabel>
+              <fieldentry></fieldentry>
+            </qtimetadatafield>
+            <qtimetadatafield>
+              <fieldlabel>assessment_question_identifierref</fieldlabel>
+              <fieldentry>${questionId}_assessment_question_identifierref</fieldentry>
+            </qtimetadatafield>
+          </qtimetadata>
+        </itemmetadata>
+        <presentation>
+          <material>
+            ${cdata(renderQuestionHtml(question, renderCode, defaultLanguage, images, math))}
+          </material>
+          <response_str ident="response1" rcardinality="Single">
+            <render_fib>
+              <response_label ident="answer1" rshuffle="No"/>
+            </render_fib>
+          </response_str>
+        </presentation>
+        <resprocessing>
+          <outcomes>
+            <decvar maxvalue="100" minvalue="0" varname="SCORE" vartype="Decimal"/>
+          </outcomes>${answer ? `
+          <respcondition continue="Yes">
+            <conditionvar>
+              <other/>
+            </conditionvar>
+            <displayfeedback feedbacktype="Response" linkrefid="general_fb"/>
+          </respcondition>` : ''}
+          <respcondition continue="No">
+            <conditionvar>
+              <other/>
+            </conditionvar>
+          </respcondition>
+        </resprocessing>${answer ? `
+        <itemfeedback ident="general_fb">
+          <flow_mat>
+            <material>
+              ${cdata(formatRichText(answer, renderCode, defaultLanguage, math))}
+            </material>
+          </flow_mat>
+        </itemfeedback>` : ''}
+      </item>`;
 }
 
 export function buildManifestXML(images: PackagedImage[] = []): string {

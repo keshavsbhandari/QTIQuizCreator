@@ -13,6 +13,20 @@ export interface ViewQuizMessage {
   auto?: boolean;
   /** Rewritten questions to swap into the quiz shown, not a whole new quiz. */
   update?: boolean;
+  /** The diagrams that came after the quiz in the same reply, by question number. */
+  diagrams?: QuizDiagram[];
+}
+
+/** A diagram from a quiz reply: one ```svg block whose first line is <!-- question N -->. */
+export interface QuizDiagram {
+  number: number;
+  svg: string;
+}
+
+/** The question number an SVG block is marked for, or 0. */
+export function diagramNumber(text: string): number {
+  const n = Number(text.match(/<!--\s*question\s+(\d{1,3})\s*-->/i)?.[1] ?? 0);
+  return Number.isInteger(n) ? n : 0;
 }
 
 /** From the app to a chat tab: which chat is this? The tab answers with its ChatAnswer. */
@@ -24,6 +38,8 @@ export interface PingMessage {
 export interface InsertPromptMessage {
   type: 'qtiq:insert-prompt';
   text: string;
+  /** Send it too, not only put it in the box: for pictures asked for one after another. */
+  send?: boolean;
   /** A picture or diagram is coming for this question, not a quiz: images in the reply get a button. */
   expect?: { kind: 'picture' | 'diagram'; label: string };
 }
@@ -42,6 +58,8 @@ export const REDO_KEY = 'qtiq:redo';
 export interface ChatAnswer {
   site: string;
   ok?: boolean;
+  /** Whether it was sent, when asked to send it. */
+  sent?: boolean;
 }
 
 /** A quiz sent from a chat reply, kept in chrome.storage.session under PANEL_KEY until the app takes it. */
@@ -52,6 +70,7 @@ export interface PanelQuiz {
   at: number;
   /** Rewritten questions for the quiz shown (see ViewQuizMessage). */
   update?: boolean;
+  diagrams?: QuizDiagram[];
 }
 
 export const PANEL_KEY = 'qtiq:panel';
@@ -85,6 +104,8 @@ export interface FoundQuiz {
   questions: number;
   /** Rewritten questions for a quiz (see buildRedoPrompt), not a quiz of its own. */
   update: boolean;
+  /** How many questions say a diagram comes with them: the reply goes on after the JSON until they have. */
+  diagrams: number;
 }
 
 /**
@@ -92,7 +113,7 @@ export interface FoundQuiz {
  * not shaped like a quiz, or the example from the prompt itself.
  */
 export function quizInText(text: string): FoundQuiz | null {
-  if (!text.includes('"questions"') || !text.includes('"options"')) {
+  if (!text.includes('"questions"') || !(text.includes('"options"') || text.includes('"answer"'))) {
     return null;
   }
   let data: unknown;
@@ -115,5 +136,6 @@ export function quizInText(text: string): FoundQuiz | null {
   if (isExample) {
     return null;
   }
-  return { title: typeof title === 'string' ? title : '', questions: questions.length, update: update === true };
+  const diagrams = questions.filter(q => (q as { image?: { type?: unknown } } | null)?.image?.type === 'diagram').length;
+  return { title: typeof title === 'string' ? title : '', questions: questions.length, update: update === true, diagrams };
 }

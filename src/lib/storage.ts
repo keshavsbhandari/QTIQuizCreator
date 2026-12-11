@@ -1,6 +1,6 @@
 // Settings and the draft quiz live in chrome.storage.local. Outside the extension
 // (a plain page during development) they fall back to localStorage.
-import { DEFAULT_PROMPT_FIELDS, type PresetValues, type PromptFields } from './prompt';
+import { DEFAULT_PROMPT_FIELDS, QUESTION_KINDS, type PresetValues, type PromptFields } from './prompt';
 import { DEFAULT_THEME_ID } from './themes';
 
 export interface Settings {
@@ -22,6 +22,8 @@ export interface Draft extends PromptFields {
   snippetLanguage: string;
   /** The prompt as the teacher rewrote it by hand; empty means the one built from the settings. */
   promptEdit: string;
+  /** The guides as the teacher rewrote them; empty means the built-in ones. */
+  guidesEdit: string;
   /** The saved quiz (see library) this draft's quiz is kept as; empty until it is first saved. */
   savedId: string;
   /** False once the teacher said not to keep this quiz in the browser. */
@@ -46,6 +48,7 @@ export const DEFAULT_DRAFT: Draft = {
   snippetCode: 'def average(numbers):\n    """Return the mean of a list."""\n    if not numbers:\n        return 0\n    return sum(numbers) / len(numbers)\n\nprint(average([3, 4, 5]))  # 4.0',
   snippetLanguage: 'auto',
   promptEdit: '',
+  guidesEdit: '',
   savedId: '',
   keep: true,
 };
@@ -91,13 +94,14 @@ const ALLOWED = {
   source: ['files', 'topic', 'text'],
   difficulty: ['recall', 'balanced', 'challenging'],
   level: ['intro', 'intermediate', 'advanced'],
-  kinds: ['concepts', 'scenario', 'definitions', 'math', 'code-output', 'find-bug', 'complete-code'],
+  images: ['none', 'diagrams', 'pictures'],
+  kinds: QUESTION_KINDS.map(k => k.value),
 } as const;
 
 /** Keeps a draft saved by an older version, or edited by hand, from breaking step 1. */
 export function cleanDraft(draft: Draft): Draft {
   const clean = { ...draft };
-  for (const key of ['source', 'difficulty', 'level'] as const) {
+  for (const key of ['source', 'difficulty', 'level', 'images'] as const) {
     if (!(ALLOWED[key] as readonly string[]).includes(clean[key])) {
       (clean as Record<string, unknown>)[key] = DEFAULT_DRAFT[key];
     }
@@ -107,7 +111,7 @@ export function cleanDraft(draft: Draft): Draft {
   if (typeof clean.keep !== 'boolean') {
     clean.keep = true;
   }
-  for (const key of ['title', 'description', 'topic', 'focus', 'numQuestions', 'numOptions', 'codeLanguage', 'quizLanguage', 'extra', 'promptEdit', 'savedId'] as const) {
+  for (const key of ['title', 'description', 'topic', 'focus', 'numQuestions', 'numOptions', 'codeLanguage', 'quizLanguage', 'extra', 'promptEdit', 'guidesEdit', 'savedId'] as const) {
     if (typeof clean[key] !== 'string') {
       clean[key] = DEFAULT_DRAFT[key];
     }
@@ -147,13 +151,13 @@ export const savePresets = (list: Preset[]) => write(KEYS.presets, { list });
 
 /** Everything around a quiz: how it was described (step 1), the prompt, and how it exports. */
 export interface SavedSetup {
-  fields: PromptFields & { promptEdit: string };
+  fields: PromptFields & { promptEdit: string; guidesEdit: string };
   settings: Settings;
 }
 
 export function setupOf(draft: Draft, settings: Settings): SavedSetup {
   const fields = Object.fromEntries(Object.keys(DEFAULT_PROMPT_FIELDS).map(key => [key, structuredClone(draft[key as keyof PromptFields])]));
-  return { fields: { ...(fields as unknown as PromptFields), promptEdit: draft.promptEdit }, settings: { ...settings } };
+  return { fields: { ...(fields as unknown as PromptFields), promptEdit: draft.promptEdit, guidesEdit: draft.guidesEdit }, settings: { ...settings } };
 }
 
 /** A setup read back (from storage or a zip), with anything missing or wrong put to the defaults. */

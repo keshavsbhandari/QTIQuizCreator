@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildQtiZip, openProjectZip, toFileName, toIdentifier, unattachedImages, type ExportOptions } from './qti';
-import { questionKey, validateQuiz } from './quiz';
+import { questionKey, quizToJson, validateQuiz } from './quiz';
 import type { Quiz, QuizImage } from './types';
 
 const quiz = validateQuiz({
@@ -148,4 +148,39 @@ describe('the zip opens again as a project', () => {
     await expect(openProjectZip(await other.generateAsync({ type: 'uint8array' }))).rejects.toThrow('not made by QTIQuiz Creator');
     await expect(openProjectZip(new Uint8Array([1, 2, 3]))).rejects.toThrow('not a zip');
   });
+});
+
+it('keeps an image request on a question through validation and back to JSON', async () => {
+  const { validateQuiz, quizToJson } = await import('./quiz');
+  const json = JSON.stringify({ title: 'T', questions: [{ question: 'A?', options: [['a', '*', ''], ['b', '', '']], image: { type: 'picture', shows: ' a jar of marbles ' } }, { question: 'B?', options: [['a', '*', ''], ['b', '', '']], image: { type: 'video', shows: 'x' } }] });
+  const { quiz } = validateQuiz(json);
+  expect(quiz!.questions[0]!.image).toEqual({ type: 'picture', shows: 'a jar of marbles' });
+  expect(quiz!.questions[1]!.image).toBeUndefined();
+  expect(validateQuiz(quizToJson(quiz!)).quiz!.questions[0]!.image).toEqual({ type: 'picture', shows: 'a jar of marbles' });
+});
+
+it('exports an open-ended question as a Canvas essay question, its model answer as general feedback', async () => {
+  const json = JSON.stringify({ title: 'Mixed', questions: [
+    { question: 'Pick one?', options: [['a', '*', 'Yes'], ['b', '', 'No']] },
+    { question: 'Explain why \\(x^2 \\ge 0\\).', answer: 'A square is never negative.' },
+    { question: 'Describe the chart.', type: 'open' },
+  ] });
+  const { quiz: mixed, problems } = validateQuiz(json);
+  expect(problems).toEqual([]);
+  expect(mixed!.questions[1]).toEqual({ question: 'Explain why \\(x^2 \\ge 0\\).', options: [], answer: 'A square is never negative.' });
+  expect(mixed!.questions[2]!.answer).toBe('');
+  const { assessment } = await unzip(await buildQtiZip(mixed!, 'mixed', options));
+  const items = assessment.split('<item ').slice(1);
+  expect(items[0]).toContain('<fieldentry>multiple_choice_question</fieldentry>');
+  expect(items[1]).toContain('<fieldentry>essay_question</fieldentry>');
+  expect(items[1]).toContain('<response_str ident="response1" rcardinality="Single">');
+  expect(items[1]).toContain('<itemfeedback ident="general_fb">');
+  expect(items[1]).toContain('A square is never negative.');
+  expect(items[2]).toContain('<fieldentry>essay_question</fieldentry>');
+  expect(items[2]).not.toContain('general_fb');
+  const dir = mkdtempSync(path.join(tmpdir(), 'qti-'));
+  writeFileSync(path.join(dir, 'a.xml'), assessment);
+  execFileSync('xmllint', ['--noout', path.join(dir, 'a.xml')]);
+  // And back to JSON in the same shape the AI writes.
+  expect(JSON.parse(quizToJson(mixed!)).questions[1]).toEqual({ question: 'Explain why \\(x^2 \\ge 0\\).', answer: 'A square is never negative.' });
 });

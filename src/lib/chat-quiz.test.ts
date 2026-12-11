@@ -1,4 +1,4 @@
-import { quizInText } from './chat-quiz';
+import { diagramNumber, quizInText } from './chat-quiz';
 import { buildPrompt, DEFAULT_PROMPT_FIELDS } from './prompt';
 
 const quiz = JSON.stringify({
@@ -11,7 +11,7 @@ const quiz = JSON.stringify({
 }, null, 2);
 
 it('finds a quiz and counts its questions', () => {
-  expect(quizInText(quiz)).toEqual({ title: 'Recursion', questions: 2, update: false });
+  expect(quizInText(quiz)).toEqual({ title: 'Recursion', questions: 2, update: false, diagrams: 0 });
   expect(quizInText(JSON.stringify({ ...JSON.parse(quiz), update: true }))?.update).toBe(true);
 });
 
@@ -38,4 +38,16 @@ it('ignores the example JSON in the prompt itself', () => {
 it('still finds a quiz that has problems, so the panel can show them', () => {
   const broken = JSON.stringify({ title: 'T', questions: [{ question: 'Q', options: [['a', '', ''], ['b', '', '']] }] });
   expect(quizInText(broken)?.questions).toBe(1);
+});
+
+it('counts the diagrams a quiz says come with it, and reads the question an SVG block is for', () => {
+  const quiz = JSON.stringify({ title: 'T', questions: [
+    { question: 'A?', options: [['a', '*', ''], ['b', '', '']], image: { type: 'diagram', shows: 'a triangle' } },
+    { question: 'B?', options: [['a', '*', ''], ['b', '', '']], image: { type: 'picture', shows: 'a cell' } },
+    { question: 'C?', options: [['a', '*', ''], ['b', '', '']] },
+  ] });
+  expect(quizInText(quiz)?.diagrams).toBe(1);
+  expect(diagramNumber('<!-- question 12 -->\n<svg></svg>')).toBe(12);
+  expect(diagramNumber('<!--Question 3-->')).toBe(3);
+  expect(diagramNumber('<svg></svg>')).toBe(0);
 });

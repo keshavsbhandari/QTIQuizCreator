@@ -1,14 +1,50 @@
-// The prompt for ChatGPT, Claude or Gemini, built from the teacher's choices in step 1.
+// The prompt for ChatGPT, Claude or Gemini, built from the teacher's choices in step 1. It has two
+// parts: the request (what quiz to write) and the guides (how to write code, math, tables and images),
+// which go with every prompt, whatever the subject, so a quiz that turns out to need math or code
+// still comes back right. The app shows the guides folded away under the prompt.
 
-import { hasMath } from './math';
 import type { Quiz } from './types';
-
-const quizHasMath = (quiz: Quiz) => quiz.questions.some(q => hasMath(q.question) || q.options.some(o => hasMath(o[0]) || hasMath(o[2])));
 
 export type Source = 'files' | 'topic' | 'text';
 export type Difficulty = 'recall' | 'balanced' | 'challenging';
 export type Level = 'intro' | 'intermediate' | 'advanced';
-export type QuestionKind = 'concepts' | 'scenario' | 'definitions' | 'math' | 'code-output' | 'find-bug' | 'complete-code';
+export type ImageMode = 'none' | 'diagrams' | 'pictures';
+
+export interface KindChoice {
+  value: string;
+  /** As the document shows it, in lower case; the form starts it with a capital. */
+  label: string;
+  note: string;
+  group: 'Ideas and words' | 'Numbers and data' | 'Pictures' | 'Code';
+}
+
+/** Every kind of question, grouped as the menus show them. */
+export const QUESTION_KINDS = [
+  { value: 'concepts', label: 'concepts', note: 'Why ideas work, not memorized wording', group: 'Ideas and words' },
+  { value: 'scenario', label: 'apply to a scenario', note: 'A short, realistic situation', group: 'Ideas and words' },
+  { value: 'definitions', label: 'definitions', note: 'Key terms and what they mean', group: 'Ideas and words' },
+  { value: 'compare', label: 'compare and contrast', note: 'How two related ideas differ', group: 'Ideas and words' },
+  { value: 'cause-effect', label: 'cause and effect', note: 'What leads to what', group: 'Ideas and words' },
+  { value: 'order', label: 'put steps in order', note: 'Steps of a process, events in time', group: 'Ideas and words' },
+  { value: 'best-choice', label: 'best approach', note: 'Several work; one is best, and why', group: 'Ideas and words' },
+  { value: 'true-statement', label: 'which statement is true', note: 'Four claims, one true', group: 'Ideas and words' },
+  { value: 'passage', label: 'read a short passage', note: 'Meaning, evidence or claim of a few lines', group: 'Ideas and words' },
+  { value: 'open', label: 'open-ended (written answer)', note: 'A few sentences, graded by hand in Canvas', group: 'Ideas and words' },
+  { value: 'math', label: 'math problems', note: 'Calculations and equations, drawn as math', group: 'Numbers and data' },
+  { value: 'wrong-step', label: 'find the wrong step', note: 'A worked solution with one mistake', group: 'Numbers and data' },
+  { value: 'read-data', label: 'read a table or chart', note: 'What the numbers show', group: 'Numbers and data' },
+  { value: 'estimate', label: 'estimate', note: 'A sensible size or order of magnitude', group: 'Numbers and data' },
+  { value: 'units', label: 'units and conversions', note: 'Convert, or find the unit of a result', group: 'Numbers and data' },
+  { value: 'label-diagram', label: 'label a diagram', note: 'A diagram with parts marked A, B, C…', group: 'Pictures' },
+  { value: 'identify-picture', label: 'what is in the picture', note: 'Identify a specimen, artwork, device…', group: 'Pictures' },
+  { value: 'code-output', label: 'what does this code print?', note: 'Trace a short snippet', group: 'Code' },
+  { value: 'find-bug', label: 'find the bug', note: 'One bug, which change fixes it', group: 'Code' },
+  { value: 'complete-code', label: 'complete the code', note: 'Fill in the blank', group: 'Code' },
+  { value: 'which-code', label: 'which code does this', note: 'Four snippets, one does the task', group: 'Code' },
+  { value: 'complexity', label: 'running time', note: 'Big-O of a short snippet', group: 'Code' },
+] as const satisfies readonly KindChoice[];
+
+export type QuestionKind = (typeof QUESTION_KINDS)[number]['value'];
 
 export interface PromptFields {
   title: string;
@@ -23,6 +59,8 @@ export interface PromptFields {
   difficulty: Difficulty;
   level: Level;
   kinds: QuestionKind[];
+  /** Whether the chat adds images to the questions where they help (see imageGuide). */
+  images: ImageMode;
   /** Programming language for code questions (an id from LANGUAGES). */
   codeLanguage: string;
   /** Language the quiz is written in. */
@@ -41,13 +79,14 @@ export const DEFAULT_PROMPT_FIELDS: PromptFields = {
   difficulty: 'balanced',
   level: 'intro',
   kinds: ['concepts', 'scenario'],
+  images: 'none',
   codeLanguage: 'python',
   quizLanguage: 'English',
   extra: '',
 };
 
 /** The fields a saved preset keeps: everything except what changes every quiz. */
-export const PRESET_FIELDS = ['source', 'numQuestions', 'numOptions', 'difficulty', 'level', 'kinds', 'codeLanguage', 'quizLanguage', 'extra'] as const;
+export const PRESET_FIELDS = ['source', 'numQuestions', 'numOptions', 'difficulty', 'level', 'kinds', 'images', 'codeLanguage', 'quizLanguage', 'extra'] as const;
 export type PresetValues = Pick<PromptFields, (typeof PRESET_FIELDS)[number]>;
 
 export const QUIZ_LANGUAGES = [
@@ -55,7 +94,18 @@ export const QUIZ_LANGUAGES = [
   'Arabic', 'Chinese (Simplified)', 'Japanese', 'Korean', 'Vietnamese', 'Turkish',
 ];
 
-export const CODE_KINDS: QuestionKind[] = ['code-output', 'find-bug', 'complete-code'];
+export const CODE_KINDS: QuestionKind[] = ['code-output', 'find-bug', 'complete-code', 'which-code', 'complexity'];
+
+/** The images a quiz gets: as chosen, or what a picture kind needs when "none" was left on. */
+export function imagesFor(fields: Pick<PromptFields, 'images' | 'kinds'>): ImageMode {
+  if (fields.images !== 'none') {
+    return fields.images;
+  }
+  if (fields.kinds.includes('identify-picture')) {
+    return 'pictures';
+  }
+  return fields.kinds.includes('label-diagram') ? 'diagrams' : 'none';
+}
 
 const CODE_LANGUAGE_NAMES: Record<string, string> = {
   python: 'Python', java: 'Java', cpp: 'C++', c: 'C', csharp: 'C#', javascript: 'JavaScript', typescript: 'TypeScript',
@@ -96,39 +146,60 @@ function kindLines(kinds: QuestionKind[], language: string): string[] {
     concepts: 'Concept questions: test understanding of ideas and why they work, not memorized wording.',
     scenario: 'Application questions: put an idea into a short, realistic scenario and ask what happens or what to do.',
     definitions: 'Definition questions: test key terms and what they mean.',
+    compare: 'Comparison questions: ask how two related ideas, methods or cases differ, or what they share.',
+    'cause-effect': 'Cause-and-effect questions: ask what leads to an outcome, or what follows from a change.',
+    order: 'Order questions: list 3 to 5 steps or events, numbered, in a mixed order, and ask which order is right.',
+    'best-choice': 'Judgment questions: describe a situation and ask which approach is best; the other options could work but are weaker, and the feedback says why.',
+    'true-statement': 'Statement questions: give claims about one idea as the options and ask which one is true.',
+    open: 'Open-ended questions: ask for a short written answer (2 to 5 sentences) with no options; in place of "options", give "answer": a model answer, or the points a full answer makes, for grading by hand.',
+    passage: 'Passage questions: give a short original passage (2 to 4 sentences, not quoted from a published work) and ask about its meaning, evidence or claim.',
     math: 'Math problems: a short calculation or equation to solve. Work it out step by step before writing the options, and base the wrong answers on common slips (a sign error, the order of operations, a dropped term).',
+    'wrong-step': 'Worked-solution questions: show a solution in numbered steps, lined up at the = sign, with exactly one wrong step, and ask which step is wrong.',
+    'read-data': 'Data questions: give a small table of values and ask what it shows or what follows from it.',
+    estimate: 'Estimation questions: ask for a sensible estimate or order of magnitude, with options far enough apart that only one is reasonable.',
+    units: 'Unit questions: ask for a conversion, or the unit of a result; base the wrong answers on unit slips.',
+    'label-diagram': 'Diagram questions: show a diagram with parts marked A, B, C… and ask what one marked part is or does.',
+    'identify-picture': 'Picture questions: show a picture (a specimen, an artwork, a place, an instrument…) and ask what it shows or what it is an example of.',
     'code-output': `Code-tracing questions: show a short ${lang} snippet (at most 12 lines) and ask what it prints or returns. Base the wrong answers on common tracing mistakes.`,
     'find-bug': `Debugging questions: show a short ${lang} snippet with exactly one bug and ask which change fixes it.`,
     'complete-code': `Completion questions: show ${lang} code with a blank (____) and ask which option completes it correctly.`,
+    'which-code': `Code-writing questions: describe a small task and give short ${lang} snippets as the options; exactly one does the task correctly.`,
+    complexity: `Complexity questions: show a short ${lang} snippet and ask for its running time in big-O; work it out before writing the options.`,
   };
   const chosen = kinds.length ? kinds : DEFAULT_PROMPT_FIELDS.kinds;
   return chosen.map(kind => `- ${lines[kind]}`);
 }
 
+/** The guides' heading: the app splits the prompt here to fold the guides away. */
+export const GUIDES_HEADING = 'Guides (follow each one that applies to a question):';
+
 /**
- * Rules every request to the chat shares, after its own first ones: JSON that parses, plain text (chat
- * sites add bold, lists and search citations that Canvas would show as is), math as LaTeX and tables.
- * The ways to lay out several lines of math go in only when the quiz has math (see wantsMath): they
- * are long, and the prompt has to fit in a link. Examples read as in the text; JSON doubles each backslash.
+ * How to write code, math, tables and images, for every request to the chat whatever its subject.
+ * The math examples are as they read in the text; the JSON doubles each backslash.
  */
-export function formatRules(first: number, fullMath = true): string {
-  let i = first;
-  const rules = [
-    'The JSON must parse: straight double quotes, \\" for a double quote inside text, no comments and no trailing commas.',
-    'Text is plain sentences: no **bold**, headings, bullet lists, links, citations or source markers such as [1].',
-    String.raw`Write all math as LaTeX, even one variable or exponent in a sentence: \( … \) inside a sentence, $$ … $$ for an equation on its own line. Never plain text or Unicode (not x², √x or f′(x), but \(x^2\), \(\sqrt{x}\), \(f'(x)\)), never a single $; chemical formulas such as H₂O may stay text. In the JSON every backslash is doubled: "\\(x^2\\)".`,
-    ...(fullMath ? [String.raw`Several lines of math go in one $$ … $$ block, each line ending with \\: \begin{aligned} with & before each = to line them up at the = sign; \begin{array}{l}, {c} or {r} for lines on the left, centered or on the right; \begin{cases} for a system of equations, or a function with conditions, e.g. f(x) = \begin{cases} x^2 & \text{if } x \ge 0 \\ -x & \text{if } x < 0 \end{cases}.`] : []),
-    'Data goes in a Markdown table: a header row, then a |---|---| row, then one row per line.',
+export function buildGuides(codeLanguage = 'python', images: ImageMode = 'none'): string {
+  const fence = '```';
+  const lines = [
+    GUIDES_HEADING,
+    `- Code: put it in a fenced block with its language, e.g. ${fence}${codeLanguage && codeLanguage !== 'auto' ? codeLanguage : 'python'} ... ${fence}, short code in \`backticks\`, and \\n for line breaks in the JSON. Trace the code line by line before writing the options: no wrong option may also be true, and it runs as shown except for an intended bug.`,
+    String.raw`- Math: write all math as LaTeX, even one variable or exponent in a sentence: \( … \) inside a sentence, $$ … $$ for an equation on its own line. Never plain text or Unicode (not x², √x or f′(x), but \(x^2\), \(\sqrt{x}\), \(f'(x)\)), never a single $; chemical formulas such as H₂O may stay text. In the JSON every backslash is doubled: "\\(x^2\\)".`,
+    String.raw`- Several lines of math: one $$ … $$ block, each line ending with \\: \begin{aligned} with & before each = to line them up; \begin{array}{l}, {c} or {r} for lines on the left, centered or on the right; \begin{cases} for a system of equations or a function with conditions, e.g. f(x) = \begin{cases} x^2 & \text{if } x \ge 0 \\ -x & \text{if } x < 0 \end{cases}.`,
+    '- Tables: a Markdown table, with a header row, then a |---|---| row, then one row per line.',
   ];
-  return rules.map(rule => `${i++}. ${rule}`).join('\n');
+  if (images !== 'none') {
+    lines.push(`- Images: give an image to the questions where seeing one helps (at most about one in three, and every question that needs one), adding "image": {"type": "diagram", "shows": "what it shows"}.${images === 'pictures' ? ' Use "type": "picture" where a photo-like picture helps more; make no picture now, I will ask for each one afterwards.' : ''} After the JSON block, add one ${fence}svg block per diagram, its first line <!-- question N --> (N = the question's number): a viewBox, a width of 600 to 900, a white background, dark lines, labels of at least 16px and a <title>; no scripts, outside images or web fonts. An image never gives the answer away.`);
+  }
+  return lines.join('\n');
 }
 
-const MATH_WORDS = /\b(math|algebra|equation|calculus|derivative|integral|geometry|trigonometr|statistic|probabilit|matri(x|ces)|vector|physics|formula|polynomial|logarithm|calculation|quadratic)/i;
+const JSON_RULES = [
+  'The JSON must parse: straight double quotes, \\" for a double quote inside text, no comments and no trailing commas.',
+  'Text is plain sentences: no **bold**, headings, bullet lists, links, citations or source markers such as [1].',
+];
 
-/** Whether the quiz will have math worth the full LaTeX rules: Math problems is ticked, or the subject says so. */
-export function wantsMath(fields: Pick<PromptFields, 'kinds' | 'title' | 'description' | 'topic' | 'focus' | 'extra'>): boolean {
-  return fields.kinds.includes('math') || MATH_WORDS.test([fields.title, fields.description, fields.topic, fields.focus, fields.extra].join(' '));
-}
+const OPEN_RULE = 'An open-ended question has "answer" (a model answer) in place of "options": {"question": "…", "answer": "…"}.';
+
+const numbered = (rules: string[]) => rules.map((rule, i) => `${i + 1}. ${rule}`).join('\n');
 
 function clampCount(value: string, fallback: number, min: number, max: number): number {
   const n = Number.parseInt(value, 10);
@@ -144,7 +215,14 @@ export const WAIT_FOR_TEXT =
   'I will paste the material in my next message. If it is not in this conversation yet, ' +
   'reply only with "Please paste your material and I will write the quiz." and wait for it.';
 
+/** The whole prompt: the request, then the guides. */
 export function buildPrompt(fields: PromptFields): string {
+  const { request, guides } = buildPromptParts(fields);
+  return `${request}\n\n${guides}`;
+}
+
+/** The request for this quiz, and the guides that go with every prompt. */
+export function buildPromptParts(fields: PromptFields): { request: string; guides: string } {
   const title = fields.title.trim() || 'Your quiz title';
   const description = fields.description.trim() || 'A short description for students';
   const questions = clampCount(fields.numQuestions, 10, 1, 100);
@@ -152,6 +230,7 @@ export function buildPrompt(fields: PromptFields): string {
   const [recall, conceptual, challenging] = splitDifficulty(questions, fields.difficulty);
   const kinds = fields.kinds.length ? fields.kinds : DEFAULT_PROMPT_FIELDS.kinds;
   const hasCode = kinds.some(kind => CODE_KINDS.includes(kind));
+  const images = imagesFor({ images: fields.images ?? 'none', kinds });
   const english = !fields.quizLanguage || fields.quizLanguage === 'English';
   const topic = fields.topic.trim();
 
@@ -177,7 +256,7 @@ export function buildPrompt(fields: PromptFields): string {
 Title: ${title}
 Description: ${description}${fields.focus.trim() ? `\nFocus on: ${fields.focus.trim()}` : ''}
 Number of questions: ${questions}
-Options per question: ${optionCount}, exactly one correct
+Options per question: ${optionCount}, exactly one correct${kinds.includes('open') ? ' (open-ended questions have none)' : ''}
 
 Difficulty:
 - ${recall} recall question${recall === 1 ? '' : 's'} (facts and terms straight from the material)
@@ -209,10 +288,9 @@ ${grounding}
 - Feedback teaches: say why the option is right, or what mistake leads to it.
 - Do not repeat a question or test the same fact twice.
 - Each question stands on its own: students see only the question, not your material, slides, pages or figures, so do not refer to them.
-- Write all ${questions} questions in full, with no placeholders and nothing left out.${hasCode ? `
-- For code questions, work out what the code really does, line by line, before writing the options. Make sure no wrong option is also true, and that the code runs as shown except for an intended bug.` : ''}`);
+- Write all ${questions} questions in full, with no placeholders and nothing left out.`);
 
-  parts.push(`Reply with only the JSON inside one \`\`\`json code block in the chat itself, not in a canvas or artifact (so the code keeps its indentation when copied), in exactly this format:
+  parts.push(`Reply with only the JSON inside one \`\`\`json code block${images === 'none' ? '' : ', then the diagrams (see Images below),'} in the chat itself, not in a canvas or artifact (so the code keeps its indentation when copied), in exactly this format:
 {
   "title": ${JSON.stringify(title)},
   "description": ${JSON.stringify(description)},
@@ -227,11 +305,9 @@ ${exampleOptions}
 }
 
 Rules for the JSON:
-1. Each option is [text, marker, feedback]. The correct option's marker is "*"; the others are "".
-2. Put code in a fenced block with its language, e.g. \`\`\`${hasCode ? fields.codeLanguage || 'python' : 'python'} ... \`\`\`, and short code in \`backticks\`. Write \\n for line breaks inside JSON strings.
-${formatRules(3, wantsMath(fields))}`);
+${numbered(['Each option is [text, marker, feedback]. The correct option\'s marker is "*"; the others are "".', ...(kinds.includes('open') ? [OPEN_RULE] : []), ...JSON_RULES])}`);
 
-  return parts.join('\n\n');
+  return { request: parts.join('\n\n'), guides: buildGuides(hasCode ? fields.codeLanguage : 'python', images) };
 }
 
 /** The chat sites. ChatGPT and Claude take a prompt in the link; Gemini opens empty, and the prompt is pasted. */
@@ -261,7 +337,10 @@ export function buildRedoPrompt(quiz: Quiz, indexes: number[], note: string, cod
   const numbers = chosen.map(i => i + 1);
   const list = numbers.length === 1 ? `question ${numbers[0]}` : `questions ${numbers.slice(0, -1).join(', ')} and ${numbers.at(-1)}`;
   const current = JSON.stringify(
-    { questions: chosen.map(i => ({ number: i + 1, question: quiz.questions[i]!.question, options: quiz.questions[i]!.options })) },
+    { questions: chosen.map(i => {
+      const q = quiz.questions[i]!;
+      return { number: i + 1, question: q.question, ...(q.options.length ? { options: q.options } : { answer: q.answer ?? '' }) };
+    }) },
     null, 2);
   const others = quiz.questions.filter((_, i) => !chosen.includes(i)).map(q => `- ${q.question.split('\n')[0]!.slice(0, 140)}`);
   const parts = [`Please rewrite ${list} of the quiz "${quiz.title}". Keep the same topic, level and number of options, with exactly one correct answer each.`];
@@ -291,10 +370,9 @@ export function buildRedoPrompt(quiz: Quiz, indexes: number[], note: string, cod
 }
 
 Rules for the JSON:
-1. Each option is [text, marker, feedback]. The correct option's marker is "*"; the others are "".
-2. Put code in a fenced block with its language, e.g. \`\`\`${codeLanguage || 'python'} ... \`\`\`, and short code in \`backticks\`. Write \\n for line breaks inside JSON strings.
-3. "number" is the number of the question it replaces.
-${formatRules(4, quizHasMath(quiz))}`);
+${numbered(['Each option is [text, marker, feedback]. The correct option\'s marker is "*"; the others are "".', '"number" is the number of the question it replaces.', ...(chosen.some(i => !quiz.questions[i]!.options.length) ? [`${OPEN_RULE} Keep an open-ended question open-ended.`] : []), ...JSON_RULES])}
+
+${buildGuides(codeLanguage)}`);
   return parts.join('\n\n');
 }
 
@@ -306,8 +384,7 @@ export function buildAddPrompt(quiz: Quiz, after: number, codeLanguage = 'python
   const where = after <= 0 ? 'at the start' : after >= quiz.questions.length ? 'at the end' : `after question ${after}`;
   const optionCount = quiz.questions[0]?.options.length ?? 4;
   const existing = quiz.questions.map((q, i) => `${i + 1}. ${q.question.split('\n')[0]!.slice(0, 140)}`);
-  const language = codeLanguage && codeLanguage !== 'auto' ? ` If it has code, mark the code block as \`\`\`${codeLanguage}.` : '';
-  return `Please write one new question for the quiz "${quiz.title}", to go ${where}. Match the other questions: the same level, ${optionCount} options, exactly one correct answer, and feedback for every option that teaches.${language}
+  return `Please write one new question for the quiz "${quiz.title}", to go ${where}. Match the other questions: the same level, ${optionCount} options, exactly one correct answer, and feedback for every option that teaches.
 
 The quiz so far (do not repeat these):
 ${existing.join('\n')}
@@ -329,9 +406,9 @@ Reply with only the JSON inside one \`\`\`json code block in the chat itself, no
 }
 
 Rules for the JSON:
-1. Each option is [text, marker, feedback]. The correct option's marker is "*"; the others are "".
-2. Put code in a fenced block with its language, and short code in \`backticks\`. Write \\n for line breaks inside JSON strings.
-${formatRules(3, quizHasMath(quiz))}
+${numbered(['Each option is [text, marker, feedback]. The correct option\'s marker is "*"; the others are "".', ...JSON_RULES])}
+
+${buildGuides(codeLanguage)}
 
 What the new question should be about: `;
 }
@@ -341,7 +418,7 @@ What the new question should be about: `;
  * question and its answers go along for context; the request ends with the line the teacher
  * completes: what it should show.
  */
-export function buildImagePrompt(quiz: Quiz, index: number, kind: 'picture' | 'diagram'): string {
+export function buildImagePrompt(quiz: Quiz, index: number, kind: 'picture' | 'diagram', shows = ''): string {
   const question = quiz.questions[index]!;
   const answers = question.options.map(option => `- ${option[0].replace(/\s+/g, ' ').trim().slice(0, 200)}`).join('\n');
   const context = `The question (${quiz.title ? `from the quiz "${quiz.title}", ` : ''}number ${index + 1}):
@@ -354,11 +431,11 @@ ${answers}`;
 
 ${context}
 
-What the picture should show: `;
+What the picture should show: ${shows}`;
   }
   return `Please draw one diagram for this quiz question, as SVG in one \`\`\`svg code block in the chat itself, not in a canvas or artifact. Give the <svg> a viewBox, a width of 600 to 900 and a white background; use dark lines and labels of at least 16px; put a short description of the diagram in a <title>. No scripts, outside images or web fonts. It must not give away the answer.
 
 ${context}
 
-What the diagram should show: `;
+What the diagram should show: ${shows}`;
 }

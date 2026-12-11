@@ -4,13 +4,15 @@
 // behind the Document/Form switch, and both edit the same draft.
 
 import { LANGUAGES } from '@/lib/highlight';
-import { CODE_KINDS, QUIZ_LANGUAGES, splitDifficulty, type Difficulty, type Level, type PromptFields, type QuestionKind, type Source } from '@/lib/prompt';
+import { CODE_KINDS, QUESTION_KINDS, QUIZ_LANGUAGES, splitDifficulty, type Difficulty, type ImageMode, type Level, type PromptFields, type QuestionKind, type Source } from '@/lib/prompt';
 import { el } from '@/lib/ui';
 
 interface Choice<T extends string> {
   value: T;
   label: string;
   note?: string;
+  /** A heading above the first choice of each group, in a long menu. */
+  group?: string;
 }
 
 const SOURCES: Choice<Source>[] = [
@@ -31,15 +33,24 @@ const LEVELS: Choice<Level>[] = [
   { value: 'advanced', label: 'an advanced' },
 ];
 
-const KINDS: Choice<QuestionKind>[] = [
-  { value: 'concepts', label: 'concepts', note: 'Why ideas work, not memorized wording' },
-  { value: 'scenario', label: 'apply to a scenario', note: 'A short, realistic situation' },
-  { value: 'definitions', label: 'definitions', note: 'Key terms and what they mean' },
-  { value: 'math', label: 'math problems', note: 'Calculations and equations, drawn as math' },
-  { value: 'code-output', label: 'what does this code print?', note: 'Trace a short snippet' },
-  { value: 'find-bug', label: 'find the bug', note: 'One bug, which change fixes it' },
-  { value: 'complete-code', label: 'complete the code', note: 'Fill in the blank' },
+const KINDS: Choice<QuestionKind>[] = QUESTION_KINDS.map(k => ({ ...k }));
+
+const IMAGE_CHOICES: Choice<ImageMode>[] = [
+  { value: 'none', label: 'none', note: 'Text only; add an image to any question later' },
+  { value: 'diagrams', label: 'diagrams where they help', note: 'Drawn by the chat in the same reply, on any chat' },
+  { value: 'pictures', label: 'pictures or diagrams where they help', note: 'Pictures are made one by one afterwards in ChatGPT or Gemini' },
 ];
+
+/** A picture kind needs images: adding one with images off turns them on. */
+export function imagesForKind(kind: QuestionKind, images: ImageMode): ImageMode {
+  if (images === 'none' && kind === 'label-diagram') {
+    return 'diagrams';
+  }
+  if (images !== 'pictures' && kind === 'identify-picture') {
+    return 'pictures';
+  }
+  return images;
+}
 
 const CODE_LANGUAGES: Choice<string>[] = LANGUAGES.filter(l => l.id !== 'auto').map(l => ({ value: l.id, label: l.label }));
 const QUIZ_LANGUAGE_CHOICES: Choice<string>[] = QUIZ_LANGUAGES.map(l => ({ value: l, label: l }));
@@ -87,7 +98,14 @@ export function createConfigDoc(root: HTMLElement, draft: () => PromptFields, ch
     list.setAttribute('role', 'listbox');
     list.setAttribute('aria-label', label);
     list.dataset.anchor = anchor.dataset.slot ?? '';
+    let group = '';
     for (const choice of choices) {
+      if (choice.group && choice.group !== group) {
+        group = choice.group;
+        const heading = el('div', { className: 'slot-group', textContent: group });
+        heading.setAttribute('role', 'presentation');
+        list.append(heading);
+      }
       const option = el('button', { type: 'button', className: 'slot-option' }, el('span', {}, choice.label));
       option.setAttribute('role', 'option');
       option.setAttribute('aria-selected', String(choice.value === current));
@@ -276,6 +294,7 @@ export function createConfigDoc(root: HTMLElement, draft: () => PromptFields, ch
         }
         openMenu(add, missing, null, value => {
           d.kinds = [...d.kinds, value];
+          d.images = imagesForKind(value, d.images);
           changed();
           render();
           root.querySelector<HTMLElement>('[data-slot="add-kind"]')?.focus();
@@ -298,6 +317,7 @@ export function createConfigDoc(root: HTMLElement, draft: () => PromptFields, ch
       line(textSlot('numQuestions'), ' questions with ', textSlot('numOptions'), ' options each, one correct.'),
       line(choiceSlot('difficulty', 'Difficulty', DIFFICULTIES, d.difficulty, v => (d.difficulty = v)), ' difficulty ', comment('')),
       line('For ', choiceSlot('level', 'Course level', LEVELS, d.level, v => (d.level = v)), ' course.'),
+      line('Images: ', choiceSlot('images', 'Images', IMAGE_CHOICES, d.images, v => (d.images = v)), '.'),
       heading('Kinds of questions'),
       el('div', { className: 'md-line' }, kinds),
       ...(hasCode ? [line('Code in ', choiceSlot('codeLanguage', 'Code language', CODE_LANGUAGES, d.codeLanguage, v => (d.codeLanguage = v), 'lang'), '.')] : []),

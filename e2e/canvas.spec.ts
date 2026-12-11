@@ -675,7 +675,7 @@ const editAnswer = (text: string, correct: boolean, comment: string) => `<div cl
 <table style="width: 100%;"><tbody><tr><td class="answer_select" style="width: 30px;"><div style="width: 30px;" class="answer_box">
 <button class="select_answer_link no-hover" title="${correct ? 'This answer is set as correct' : 'Click to set this answer as correct'}" style="border: none; padding: 0; background: none">
 <img class="answer_image" alt="${correct ? 'This answer is set as correct' : 'Click to set this answer as correct'}"></button></div></td>
-<td><div class="select_answer answer_type"><label>${correct ? 'Correct Answer' : 'Possible Answer'}</label><input type="text" style="width: 200px;" name="answer_text" aria-label="Possible Answer" value="${text}"></div></td>
+<td><div class="select_answer answer_type"><label>${correct ? 'Correct Answer' : 'Possible Answer'}</label><input type="text" style="width: 200px;" name="answer_text" aria-label="Possible Answer" value="${text}"><input type="hidden" name="answer_html"><span class="answer_html" style="display:inline-block;width:100%;"></span></div></td>
 <td style="width: 40px;"><div class="question_actions"><a href="#" class="edit_html" title="Toggle editing answer text as HTML">✎</a><a href="#" class="delete_answer_link" title="Delete this Answer">🗑</a></div></td>
 </tr></tbody></table>
 <div class="answer_comments comment${comment ? '' : ' empty'}"><div class="comment_top"></div><span class="comment_focus" title="Click to enter comments"><span class="ellipsis" aria-hidden="true">...</span></span>
@@ -719,6 +719,53 @@ ${['correct', 'incorrect', 'neutral'].map(k => `<div class="question_comment que
       fire(name) { if (name === 'change') window.changes++; },
     };
   } };
+  // Canvas's EditorToggle, for a comment (pressed) or an answer's text (its pencil): a new box each time,
+  // a textarea editor-toggle-<n> in a div its editor is drawn into a moment later, and Done after it,
+  // which reads the editor there and then and puts what it holds back in place of the box.
+  let toggles = 0;
+  document.addEventListener('click', e => {
+    const open = e.target.closest('div.answer_comments, a.comment_focus, .edit_html');
+    if (!open) return;
+    e.preventDefault();
+    const comment = open.closest('.question_comment, .answer_comments');
+    const answer = open.closest('.answer');
+    const el = comment ? comment.querySelector('.comment_html') : answer.querySelector('.answer_html');
+    if (!el) return;
+    const t = el.toggler ??= (() => {
+      const t = { editing: false, box: document.createElement('div'), done: document.createElement('div') };
+      t.done.className = 'edit_html_done_wrapper';
+      t.done.innerHTML = '<a href="#" class="btn edit_html_done">Done</a>';
+      t.done.firstChild.addEventListener('click', ev => { ev.preventDefault(); t.display(); });
+      t.edit = () => {
+        const id = 'editor-toggle-' + (++toggles);
+        t.id = id;
+        t.box.className = 'ic-RichContentEditor';
+        t.box.innerHTML = '<textarea class="editor-toggle" id="' + id + '"></textarea>';
+        el.before(t.box);
+        el.remove();
+        t.box.after(t.done);
+        const text = answer?.querySelector('input[name="answer_text"]')?.value ?? '';
+        window.tinyContent[id] = el.innerHTML.trim() || (comment ? '' : text.replace(/&/g, '&amp;').replace(/</g, '&lt;'));
+        setTimeout(() => {
+          t.box.innerHTML = '<div class="rce-wrapper"><div class="tox tox-tinymce">[Canvas editor]</div><textarea class="editor-toggle" id="' + id + '" style="display: none;"></textarea></div>';
+        }, 80);
+        comment?.classList.remove('empty');
+        t.editing = true;
+      };
+      t.display = () => {
+        el.innerHTML = window.tinyContent[t.id];
+        t.box.before(el);
+        t.box.remove();
+        t.done.remove();
+        if (comment && !el.innerHTML) comment.classList.add('empty');
+        t.editing = false;
+        window.doneCount = (window.doneCount ?? 0) + 1;
+      };
+      return t;
+    })();
+    if (!t.editing) t.edit();
+    else if (open.matches('.edit_html')) t.display();
+  });
   // Update Question: Canvas reads its editor there and then.
   document.querySelector('form.question_form').addEventListener('submit', e => {
     e.preventDefault();
@@ -795,5 +842,54 @@ test('a teacher edits question text as students see it: equations drawn, code an
   await page.evaluate(() => ((window as unknown as { tinyContent: Record<string, string> }).tinyContent.question_content_0 += '<p>Added in Canvas.</p>'));
   await page.getByRole('button', { name: 'Edit as students see it' }).click();
   await expect(box).toContainText('Added in Canvas.');
+  await page.close();
+});
+
+test('a teacher writes an answer’s comment and text in the same editor as the question, and Done keeps what was typed', async () => {
+  const page = await context.newPage();
+  await page.route(URL_EDIT, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: editPage() }));
+  await page.goto(URL_EDIT);
+  await expect(page.locator('.qqc-question-host')).toHaveCount(1);
+  const right = page.locator('.answer.correct_answer');
+
+  // The right answer's comment, pressed: ours in place of Canvas's editor, with its tools, the comment in it.
+  await right.locator('.answer_comments').click();
+  const host = right.locator('.qqc-comment-host');
+  await expect(host).toHaveCount(1);
+  await expect(right.locator('.ic-RichContentEditor')).toBeHidden();
+  await expect(host.getByRole('toolbar', { name: 'Writing tools' })).toBeVisible();
+  await expect(host.getByRole('button', { name: 'Equation in the line' })).toBeVisible();
+  const box = host.getByRole('textbox', { name: 'Comment for this answer' });
+  await expect(box).toContainText('Right. (-3)² is 9, not -9.');
+  // The cursor is in it, and presses in it stay in it (Canvas's box takes them as "open me").
+  await expect(box).toBeFocused();
+  await box.locator('p').last().click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' So $\\sigma = \\sqrt{5}$.');
+  await expect(box.locator('.math-inline math')).toHaveCount(1);
+
+  // Done straight after typing: what was typed reaches Canvas's editor first, then Canvas closes it.
+  await page.getByRole('link', { name: 'Done' }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { doneCount?: number }).doneCount ?? 0)).toBe(1);
+  await expect(right.locator('.answer_comment_html')).toContainText('So \\(\\sigma = \\sqrt{5}\\).');
+  await expect(right.locator('.answer_comment_html')).toContainText('Right. (-3)² is 9, not -9.');
+  // Ours goes with Canvas's box, and comes back with it the next time.
+  await expect(host).toHaveCount(0);
+  await right.locator('.answer_comments').click();
+  await expect(host).toHaveCount(1);
+  await expect(host.getByRole('textbox', { name: 'Comment for this answer' })).toContainText('So');
+  await page.getByRole('link', { name: 'Done' }).click();
+  await expect(host).toHaveCount(0);
+
+  // A comment for the whole question, and an answer's text from its pencil, which starts from its plain text.
+  await page.locator('.question_incorrect_comment .comment_focus').click();
+  await expect(page.locator('.question_incorrect_comment').getByRole('textbox', { name: 'Comment for a wrong answer' })).toBeVisible();
+  await page.getByRole('link', { name: 'Done' }).click();
+  await expect(page.locator('.qqc-comment-host')).toHaveCount(0);
+  await right.locator('.edit_html').click();
+  const answerBox = right.locator('.qqc-answer-host').getByRole('textbox', { name: 'Answer text' });
+  await expect(answerBox).toContainText('Step 3');
+  await expect(right.locator('.qqc-answer-host').getByRole('toolbar', { name: 'Writing tools' })).toBeVisible();
+  if (process.env.SHOT) await right.screenshot({ path: `${process.env.SHOT}/canvas-answer-edit.png` });
   await page.close();
 });

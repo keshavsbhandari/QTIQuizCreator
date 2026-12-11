@@ -353,6 +353,11 @@ test('writes an essay answer in the answer editor, into Canvas’s own box', asy
   await page.keyboard.press('Enter');
   await page.keyboard.type('print(1)');
   await expect(host.locator('math')).toHaveCount(1);
+  // Pressed, the equation opens to be edited (and Escape leaves it as it was).
+  await host.locator('.math-inline').click();
+  await expect(host.locator('.pop textarea')).toHaveValue('v^2/g');
+  await page.keyboard.press('Escape');
+  await expect(host.locator('.pop')).toHaveCount(0);
   await expect.poll(() => page.locator('#question_input_0').inputValue()).toContain('equation_image');
   const html = await page.locator('#question_input_0').inputValue();
   expect(html).toContain('<h2>Why</h2>');
@@ -665,15 +670,40 @@ const QUESTION_HTML = '<p>Using \\(\\sigma = \\sqrt{\\frac{1}{n}\\sum (x_i - \\b
   '$$\\begin{aligned} \\bar{x} &amp;= 5 &amp;&amp; \\text{Step 1} \\end{aligned}$$</p>' +
   `${DARK_CODE}${BRIGHT_CODE}${widgetFallbackHtml(INTERACTIVE_TEMPLATES.explorer)}` +
   '<table><tbody><tr><th>n</th><th>x</th></tr><tr><td>1</td><td>2</td></tr></tbody></table><p>Pick one.</p>';
+// An answer row of Canvas's question form, as its edit page draws one (its other kinds' parts left out).
+const editAnswer = (text: string, correct: boolean, comment: string) => `<div class="answer answer_for_none${correct ? ' correct_answer' : ''}">
+<table style="width: 100%;"><tbody><tr><td class="answer_select" style="width: 30px;"><div style="width: 30px;" class="answer_box">
+<button class="select_answer_link no-hover" title="${correct ? 'This answer is set as correct' : 'Click to set this answer as correct'}" style="border: none; padding: 0; background: none">
+<img class="answer_image" alt="${correct ? 'This answer is set as correct' : 'Click to set this answer as correct'}"></button></div></td>
+<td><div class="select_answer answer_type"><label>${correct ? 'Correct Answer' : 'Possible Answer'}</label><input type="text" style="width: 200px;" name="answer_text" aria-label="Possible Answer" value="${text}"></div></td>
+<td style="width: 40px;"><div class="question_actions"><a href="#" class="edit_html" title="Toggle editing answer text as HTML">✎</a><a href="#" class="delete_answer_link" title="Delete this Answer">🗑</a></div></td>
+</tr></tbody></table>
+<div class="answer_comments comment${comment ? '' : ' empty'}"><div class="comment_top"></div><span class="comment_focus" title="Click to enter comments"><span class="ellipsis" aria-hidden="true">...</span></span>
+<span class="details">Comments, if the student chooses this answer:</span><div class="answer_comment_html comment_html">${comment}</div></div></div>`;
+
 function editPage(): string {
   const escaped = QUESTION_HTML.replace(/&/g, '&amp;').replace(/</g, '&lt;');
   return `<!doctype html><html><head><title>Edit Quiz</title></head><body><div id="content"><div id="questions_tab">
 <div id="questions"><div class="quiz_sortable question_holder"><form class="question_form">
-<div class="question selectable multiple_choice_question ready"><div class="text"><div class="form-control question-text">
+<div class="question selectable multiple_choice_question ready">
+<div class="header"><input type="text" name="question_name" aria-label="Question name" value="Question 8">
+<select class="question_type" name="question_type" aria-label="Question type"><option value="multiple_choice_question">Multiple Choice</option><option value="essay_question">Essay Question</option></select>
+<div class="question_points_holder form-control"><div class="form-control__wrapper"><label for="question_points" class="form-control__label">pts:</label>
+<input class="float_value form-control__input" id="question_points" type="text" name="question_points" aria-label="Question point value" value="1"></div></div></div>
+<div class="links"></div><div class="clear"></div>
+<div class="text"><div class="multiple_choice_question_explanation explanation subheader">Enter your question and multiple answers, then select the one correct answer.</div>
+<b class="question_header">Question:</b>
+<div class="form-control question-text">
 <div class="question_content_mount"><div class="canvas-rce__skins--root rce-wrapper"><div><div class="tox tox-tinymce">[Canvas editor]</div>
 <textarea id="question_content_0" class="question_content form-control__input" name="question_text" style="display: none;">${escaped}</textarea></div></div></div>
-</div></div></div>
+</div>
+<b class="answers_header" role="heading">Answers:</b>
+<div class="form_answers">${editAnswer('Step 2', false, 'Step 2 is right: 5 from each value gives -3, -1, 1, 3.')}${editAnswer('Step 3', true, 'Right. (-3)² is 9, not -9.')}${editAnswer('Step 4', false, '')}</div>
+<div class="add_answer" style="text-align: right;"><a href="#" class="add_answer_link icon-add">Add Another Answer</a></div>
+${['correct', 'incorrect', 'neutral'].map(k => `<div class="question_comment question_${k}_comment comment empty"><div class="comment_top"></div><a href="#" class="comment_focus" title="Click to enter comments"><span class="ellipsis" aria-hidden="true">...</span><i class="icon-edit"></i></a><span class="details">${k} comments</span><div class="comment_html"></div></div>`).join('')}
+<div class="clear"></div>
 <div class="button-container"><button type="button" class="btn btn-small cancel_link">Cancel</button><button type="submit" class="btn btn-small submit_button btn-primary">Update Question</button></div>
+</div></div>
 </form></div></div>
 <form class="question_form" id="question_form_template" style="display: none;"><div class="question_content_mount"></div></form></div></div>
 <script>
@@ -716,7 +746,23 @@ test('a teacher edits question text as students see it: equations drawn, code an
   await expect(box.locator('.keep')).toHaveCount(3);
   await expect(box.locator('.keep-tag').last()).toHaveText('Interactive part · kept as it is');
   await expect(box.locator('.keep pre', { hasText: 'qqc-widget:v1:' })).toHaveCount(0);
+  // The form around it has the same look: a card, the right answer marked green, Update Question in the accent.
+  await expect(page.locator('html')).toHaveAttribute('data-qqc-edit', '');
+  await expect(page.locator('.question_form > .question')).toHaveCSS('border-radius', '14px');
+  await expect(page.locator('.answer.correct_answer')).toHaveCSS('background-color', 'rgb(239, 250, 243)');
+  await expect(page.locator('.answer_image').first()).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Update Question' })).toHaveCSS('background-color', 'rgb(83, 74, 183)');
+  await expect(page.locator('#question_form_template')).toBeHidden();
   if (process.env.SHOT) await page.locator('.question_form').first().screenshot({ path: `${process.env.SHOT}/canvas-question-edit.png` });
+
+  // An equation pressed opens to be edited, and stays open to write in.
+  await box.locator('.math-block').click();
+  const latex = host.locator('.pop textarea');
+  await expect(latex).toBeVisible();
+  await expect(latex).toHaveValue(/\\begin\{aligned\}/);
+  await latex.fill('\\begin{aligned} \\bar{x} &= 6 \\end{aligned}');
+  await page.keyboard.press('Control+Enter');
+  await expect(latex).toHaveCount(0);
 
   // A change typed, and Update Question pressed straight away: Canvas saves the change.
   await box.locator('p', { hasText: 'Pick one.' }).click();
@@ -728,7 +774,7 @@ test('a teacher edits question text as students see it: equations drawn, code an
   const saved = await savedNow();
   // Equations go back as LaTeX text, for Canvas's MathJax, as the export writes them.
   expect(saved).toContain('\\(\\sigma = \\sqrt{\\frac{1}{n}\\sum (x_i - \\bar{x})^2}\\)');
-  expect(saved).toContain('$$\\begin{aligned} \\bar{x} &amp;= 5 &amp;&amp; \\text{Step 1} \\end{aligned}$$');
+  expect(saved).toContain('$$\\begin{aligned} \\bar{x} &amp;= 6 \\end{aligned}$$');
   expect(saved).not.toContain('equation_image');
   // What was kept comes back exactly as it was.
   expect(saved).toContain(DARK_CODE);

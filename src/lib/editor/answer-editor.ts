@@ -478,7 +478,7 @@ export function createAnswerEditor(host: HTMLElement, options: AnswerEditorOptio
     area.focus();
     area.select();
   };
-  setMathBox(openMath);
+  setMathBox(editor.view, openMath);
 
   // A new equation from the strip or the slash menu opens to be written.
   editor.on('transaction', ({ transaction }) => {

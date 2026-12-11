@@ -9,6 +9,7 @@ import katex from 'katex';
 import { createAnswerEditor, type AnswerEditor } from '../editor/answer-editor';
 import { splitMath } from '../math';
 import { hydrateWidgets, HYDRATE_CSS, HIDDEN_ATTR, type Hydrated } from '../widgets/hydrate';
+import { setEditLook } from './edit-look';
 import { isTakePage, startLook, type LookChoice, type LookStore, type LookTheme } from './look';
 import { NOTICE_CLASS, NOTICE_END, NOTICE_HEAD } from '../widgets/notice';
 
@@ -373,9 +374,12 @@ export function enhanceCanvas(options: CanvasOptions) {
   let theme: LookTheme = 'light';
   let code: LookTheme | null = null;
   let kept: LookChoice = { off: false, theme: 'light', code: 'dark' };
+  const store: LookStore = options.lookStore ?? { load: async () => kept, save: change => (kept = { ...kept, ...change }) };
+  // Where a quiz is edited: its questions' forms get the same look, unless it was turned off ("Show Canvas as it is").
+  let editLook: boolean | null = null;
   const look = isTakePage(document)
     ? startLook(document, {
-      store: options.lookStore ?? { load: async () => kept, save: change => (kept = { ...kept, ...change }) },
+      store,
       onTheme: now => {
         theme = now;
         widgets.forEach(w => w.handle.setTheme(now));
@@ -402,9 +406,16 @@ export function enhanceCanvas(options: CanvasOptions) {
     if (mathTurn && !mathJaxHere()) drawLeftoverMath(document);
     essayBoxes(document).forEach(t => enhanceEssay(t, widgets, () => theme, () => code));
     questionTextBoxes(document).forEach(enhanceQuestionText);
+    if (editLook !== null && document.querySelector('.question_holder > form.question_form')) setEditLook(document, editLook);
     look?.refresh();
   };
   run();
+  if (!look) {
+    void store.load().then(choice => {
+      editLook = !choice.off;
+      run();
+    });
+  }
   setTimeout(() => {
     mathTurn = true;
     run();

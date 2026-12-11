@@ -40,9 +40,9 @@ function texOf(el: HTMLElement): string {
 
 type Open = (view: EditorView, pos: number, tex: string, display: boolean, anchor: HTMLElement) => void;
 
-/** The box that edits an equation, given by the editor (it owns the page's popovers). */
-export let openMathBox: Open = () => {};
-export const setMathBox = (open: Open) => (openMathBox = open);
+/** The box that edits an equation, given by each editor (it owns its popovers): one page can have several. */
+const mathBoxes = new WeakMap<EditorView, Open>();
+export const setMathBox = (view: EditorView, open: Open) => mathBoxes.set(view, open);
 
 function view(display: boolean) {
   return ({ node, getPos, editor }: { node: PMNode; getPos: () => number | undefined; editor: { view: EditorView; isEditable: boolean } }) => {
@@ -55,8 +55,10 @@ function view(display: boolean) {
     const open = (e: Event) => {
       if (!editor.isEditable) return;
       e.preventDefault();
+      // Not on to the editor, whose "pressed outside the box" would close the box just opened.
+      e.stopPropagation();
       const pos = getPos();
-      if (pos !== undefined) openMathBox(editor.view, pos, String(node.attrs.latex ?? ''), display, dom);
+      if (pos !== undefined) mathBoxes.get(editor.view)?.(editor.view, pos, String(node.attrs.latex ?? ''), display, dom);
     };
     dom.addEventListener('mousedown', open);
     return {

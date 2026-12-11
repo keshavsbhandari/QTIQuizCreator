@@ -52,7 +52,7 @@ export function studentNoticeHtml(quiz: Quiz, link = DEFAULT_EXTENSION_LINK): st
     `<p style="${p}">${escapeHtml(noticeReason(quiz))} They work in Chrome (or Edge or Brave) with the free QTIQuiz Creator extension turned on. Without it, interactive parts show only a short note, and equations, code and the answer boxes may not look right.</p>` +
     `<ol style="margin:0 0 8px;padding-left:22px;">` +
     `<li>Open this quiz in Chrome, Edge or Brave on a computer.</li>` +
-    `<li>Install <a href="${escapeHtml(href)}" target="_blank" rel="noopener">QTIQuiz Creator</a> and make sure it is turned on.</li>` +
+    `<li>Install <a href="${escapeHtml(href)}" target="_blank" rel="noopener">QTIQuiz Creator</a> and make sure it is turned on. If this page's address does not end in instructure.com, also click its icon in Chrome's toolbar and turn it on for your school's Canvas.</li>` +
     `<li>Reload this page. When this box turns into a green “QTIQuiz Creator is on” line, start the quiz.</li>` +
     `</ol>` +
     `<p style="margin:0;font-size:0.85em;color:#6b5a2c;">${escapeHtml(NOTICE_END)} It goes away by itself once the extension is on.</p>` +

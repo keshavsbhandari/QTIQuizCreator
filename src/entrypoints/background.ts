@@ -1,5 +1,5 @@
 import { cleanSvg, IMAGE_DONE_KEY, IMAGE_WAIT_KEY, IMAGE_WAIT_MS, sniffImageType, svgTitle, type ChatImageAnswer, type ChatImageMessage, type ImageDone, type PendingImage } from '@/lib/chat-image';
-import { isChatUrl, PANEL_KEY, type PanelQuiz, type ViewQuizMessage } from '@/lib/chat-quiz';
+import { CLOSE_PANEL, isChatUrl, PANEL_KEY, type PanelQuiz, type ViewQuizMessage } from '@/lib/chat-quiz';
 import { addImage, IMAGE_TYPES, listImages, MAX_IMAGE_BYTES, removeImage } from '@/lib/images';
 import { CANVAS_HOSTS_KEY, syncCanvasScripts } from '@/lib/canvas/hosts';
 
@@ -15,7 +15,11 @@ export const OPEN_COMMAND = 'open-side-panel';
  */
 function setPopup(tabId: number, url: string | undefined) {
   const chat = isChatUrl(url);
-  chrome.action.setPopup({ tabId, popup: chat ? '' : 'popup.html' }).catch(() => undefined);
+  // A panel still open on a tab that left its chat is closed; until it is gone, the icon closes it too.
+  if (!chat && openPanels.has(tabId)) {
+    closePanel(tabId, false);
+  }
+  chrome.action.setPopup({ tabId, popup: chat || openPanels.has(tabId) ? '' : 'popup.html' }).catch(() => undefined);
   // A tab's own panel needs its page named: without one, Chrome has nothing to open there.
   chrome.sidePanel.setOptions(chat ? { tabId, path: PANEL_PAGE, enabled: true } : { tabId, enabled: false }).catch(() => undefined);
 }
@@ -23,42 +27,50 @@ function setPopup(tabId: number, url: string | undefined) {
 const PANEL_PAGE = 'options.html';
 
 /** Tabs whose panel is open: each open panel keeps a port to here, named for its tab (see options/main.ts). */
-const openPanels = new Map<number, number>();
+const openPanels = new Map<number, Set<chrome.runtime.Port>>();
 
-function panelOpened(tabId: number) {
-  openPanels.set(tabId, (openPanels.get(tabId) ?? 0) + 1);
+function panelOpened(tabId: number, port: chrome.runtime.Port) {
+  openPanels.set(tabId, (openPanels.get(tabId) ?? new Set()).add(port));
 }
 
-function panelClosed(tabId: number) {
-  const left = (openPanels.get(tabId) ?? 1) - 1;
-  if (left > 0) {
-    openPanels.set(tabId, left);
-  } else {
-    openPanels.delete(tabId);
+function panelClosed(tabId: number, port: chrome.runtime.Port) {
+  const ports = openPanels.get(tabId);
+  ports?.delete(port);
+  if (ports?.size) {
+    return;
   }
+  openPanels.delete(tabId);
+  // Gone: the icon on that tab is as its address says again.
+  chrome.tabs.get(tabId).then(tab => setPopup(tabId, tab.url), () => undefined);
 }
 
 /** Opens the panel beside this chat tab. Called straight from a click or key press: Chrome requires it. */
 function openPanel(tabId: number) {
-  chrome.sidePanel.open({ tabId }).catch(error => console.warn('[QTIQuiz] side panel did not open:', error));
+  // Its page named first (the panel is off everywhere but chats), in the same moment as the click.
   chrome.sidePanel.setOptions({ tabId, path: PANEL_PAGE, enabled: true }).catch(() => undefined);
+  chrome.sidePanel.open({ tabId }).catch(error => console.warn('[QTIQuiz] side panel did not open:', error));
 }
 
-function closePanel(tabId: number) {
-  const reopenable = () => chrome.sidePanel.setOptions({ tabId, path: PANEL_PAGE, enabled: true });
-  // Chrome 141 and later can close it; before that, turning the tab's panel off and on closes it.
-  const close = typeof chrome.sidePanel.close === 'function'
-    ? chrome.sidePanel.close({ tabId })
-    : chrome.sidePanel.setOptions({ tabId, enabled: false }).then(reopenable);
-  close.catch(() => chrome.sidePanel.setOptions({ tabId, enabled: false }).then(reopenable)).catch(() => undefined);
-}
-
-/** The icon on a chat, and the shortcut there: open the panel, or close it if it is open. */
-function togglePanel(tabId: number) {
-  if (openPanels.has(tabId)) {
-    closePanel(tabId);
+/**
+ * Closes the panel beside this tab: the panel closes itself when told over its port, which works in every
+ * Chrome and whatever panel Chrome shows there. Beside a chat it can be opened again; elsewhere it stays off.
+ */
+function closePanel(tabId: number, reopenable = true) {
+  for (const port of openPanels.get(tabId) ?? []) {
+    try {
+      port.postMessage({ type: CLOSE_PANEL });
+    } catch {
+      // That panel is already gone.
+    }
+  }
+  if (typeof chrome.sidePanel.close === 'function') {
+    chrome.sidePanel.close({ tabId }).catch(() => undefined);
+  }
+  const off = chrome.sidePanel.setOptions({ tabId, enabled: false });
+  if (reopenable) {
+    off.then(() => chrome.sidePanel.setOptions({ tabId, path: PANEL_PAGE, enabled: true })).catch(() => undefined);
   } else {
-    openPanel(tabId);
+    off.catch(() => undefined);
   }
 }
 
@@ -80,8 +92,13 @@ function openFrom(tab: chrome.tabs.Tab | undefined) {
     return;
   }
   const { id: tabId, windowId } = tab;
+  // The panel open beside this tab: closed, on a chat or anywhere else.
+  if (tabId !== undefined && openPanels.has(tabId)) {
+    closePanel(tabId, isChatUrl(tab.url));
+    return;
+  }
   if (isChatUrl(tab.url) && tabId !== undefined) {
-    togglePanel(tabId);
+    openPanel(tabId);
     return;
   }
   const showPage = () => chrome.tabs.create({ url: chrome.runtime.getURL('popup.html?page') });
@@ -94,6 +111,9 @@ export default defineBackground(() => {
   // closes the panel, as the shortcut does. Anywhere else the popup shows; it is also the default for a
   // tab not looked at yet, and if it ever opens on a chat it opens the panel instead (popup/main.ts).
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(error => console.warn('[QTIQuiz] panel behavior:', error));
+  // The panel is off everywhere but beside a chat (setPopup turns it on there): with the manifest's panel on
+  // for every tab, a tab that left its chat would keep showing it, with nothing to close it.
+  chrome.sidePanel.setOptions({ enabled: false }).catch(() => undefined);
   chrome.action.onClicked.addListener(openFrom);
 
   chrome.runtime.onConnect.addListener(port => {
@@ -101,8 +121,10 @@ export default defineBackground(() => {
     if (!Number.isInteger(tabId)) {
       return;
     }
-    panelOpened(tabId);
-    port.onDisconnect.addListener(() => panelClosed(tabId));
+    panelOpened(tabId, port);
+    // The icon on that tab now comes here, to close it, wherever the tab goes.
+    chrome.action.setPopup({ tabId, popup: '' }).catch(() => undefined);
+    port.onDisconnect.addListener(() => panelClosed(tabId, port));
   });
 
   chrome.commands.onCommand.addListener((command, tab) => {

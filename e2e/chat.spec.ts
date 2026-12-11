@@ -685,3 +685,32 @@ test('a quiz with images: its diagrams come in the same reply, then the pictures
   await chat.close();
   await panel.close();
 });
+
+test('a panel left open when its tab leaves the chat closes, and until then the icon there closes it', async () => {
+  // Off everywhere but beside a chat, so Chrome has no panel of its own to keep showing on another site.
+  expect(await worker.evaluate(() => chrome.sidePanel.getOptions({}))).toEqual(expect.objectContaining({ enabled: false }));
+  const chat = await context.newPage();
+  await chat.goto('https://claude.ai/chat/x');
+  const chatId = await worker.evaluate(async () => (await chrome.tabs.query({})).find(t => t.url?.startsWith('https://claude.ai/'))!.id!);
+  // A panel beside it, connected as the real one is (an extension page stands in for it).
+  const panel = await context.newPage();
+  await panel.goto(`chrome-extension://${extId}/popup.html?page`);
+  await panel.evaluate(id => {
+    const w = window as unknown as { told: string[]; port: chrome.runtime.Port };
+    w.told = [];
+    w.port = chrome.runtime.connect({ name: `qtiq-panel:${id}` });
+    w.port.onMessage.addListener((m: { type: string }) => w.told.push(m.type));
+  }, chatId);
+  const popupOf = () => worker.evaluate(id => chrome.action.getPopup({ tabId: id }), chatId);
+  // While it is open, the icon there comes to the extension, which closes it (as the shortcut does).
+  await expect.poll(popupOf).toBe('');
+  // The tab goes to another site: the panel is told to close, and is off there.
+  await chat.goto('https://example.com/');
+  await expect.poll(() => panel.evaluate(() => (window as unknown as { told: string[] }).told)).toContain('qtiq:close-panel');
+  await expect.poll(() => worker.evaluate(async id => (await chrome.sidePanel.getOptions({ tabId: id })).enabled, chatId)).toBe(false);
+  // Gone: the icon on that tab shows where the app works again.
+  await panel.evaluate(() => (window as unknown as { port: chrome.runtime.Port }).port.disconnect());
+  await expect.poll(popupOf).toMatch(/popup\.html$/);
+  await panel.close();
+  await chat.close();
+});

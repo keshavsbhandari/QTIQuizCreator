@@ -218,7 +218,7 @@ export function buildAssessmentXML(quiz: Quiz, identifier: string, options: Expo
 
   return `<?xml version="1.0" encoding="UTF-8"?>
 <questestinterop xmlns="http://www.imsglobal.org/xsd/ims_qtiasiv1p2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.imsglobal.org/xsd/ims_qtiasiv1p2 http://www.imsglobal.org/xsd/ims_qtiasiv1p2p1.xsd">
-  <assessment ident="assessment" title="${escapeXml(quiz.title)}">
+  <assessment ident="${ASSESSMENT_IDENT}" title="${escapeXml(quiz.title)}">
     <qtimetadata>
       <qtimetadatafield>
         <fieldlabel>cc_maxattempts</fieldlabel>
@@ -294,6 +294,15 @@ function essayItem(question: QuizQuestion, index: number, questionId: string, op
       </item>`;
 }
 
+/** The assessment's ident in assessment.xml; Canvas takes it as the quiz's migration id. */
+export const ASSESSMENT_IDENT = 'assessment';
+/**
+ * Where the quiz's settings and description go. Canvas reads this file only when the manifest gives it
+ * as "<assessment ident>/assessment_meta.xml" (lib/cc/importer/canvas/quiz_metadata_converter.rb);
+ * at the top of the zip it is skipped, and with it the description and the notice to students.
+ */
+export const META_PATH = `${ASSESSMENT_IDENT}/assessment_meta.xml`;
+
 export function buildManifestXML(images: PackagedImage[] = []): string {
   const today = new Date().toISOString().split('T')[0];
   const imageResources = images.map((p, i) => `
@@ -326,8 +335,8 @@ export function buildManifestXML(images: PackagedImage[] = []): string {
       <file href="assessment.xml"/>
       <dependency identifierref="assessment_dependency"/>
     </resource>
-    <resource identifier="assessment_dependency" type="associatedcontent/imscc_xmlv1p1/learning-application-resource" href="assessment_meta.xml">
-      <file href="assessment_meta.xml"/>
+    <resource identifier="assessment_dependency" type="associatedcontent/imscc_xmlv1p1/learning-application-resource" href="${META_PATH}">
+      <file href="${META_PATH}"/>
     </resource>${imageResources}
   </resources>
 </manifest>`;
@@ -391,7 +400,7 @@ export async function buildQtiZip(quiz: Quiz, name: string, options: ExportOptio
     images: allImages.map(p => ({ path: p.zipPath, questionKey: p.image.questionKey, name: p.image.name, type: p.image.type, alt: p.image.alt })),
     setup: options.setup,
   };
-  zip.file('assessment_meta.xml', withProject(buildMetaXML(quiz, identifier, options), project));
+  zip.file(META_PATH, withProject(buildMetaXML(quiz, identifier, options), project));
   for (const p of allImages) {
     zip.file(p.zipPath, new Uint8Array(await p.image.data.arrayBuffer()));
   }
@@ -458,7 +467,8 @@ export async function openProjectZip(bytes: Uint8Array | ArrayBuffer | Blob): Pr
   } catch {
     throw new Error('That file is not a zip.');
   }
-  const meta = await zip.file('assessment_meta.xml')?.async('string');
+  // Zips from earlier versions kept it at the top of the zip.
+  const meta = await (zip.file(META_PATH) ?? zip.file('assessment_meta.xml'))?.async('string');
   const found = meta?.match(new RegExp(`<!-- ${PROJECT_MARK}([A-Za-z0-9+/=]+) -->`));
   if (!found) {
     throw new Error('This zip was not made by QTIQuiz Creator (or by an older version of it), so it cannot be opened here.');

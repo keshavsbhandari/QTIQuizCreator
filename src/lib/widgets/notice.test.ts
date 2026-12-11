@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { buildPromptParts, DEFAULT_PROMPT_FIELDS } from '../prompt';
-import { buildQtiZip, type ExportOptions } from '../qti';
+import { buildQtiZip, META_PATH, type ExportOptions } from '../qti';
 import { quizToJson, validateQuiz } from '../quiz';
 import type { Quiz } from '../types';
 import { DEFAULT_EXTENSION_LINK, includeNotice, NOTICE_CLASS, NOTICE_END, NOTICE_HEAD, noticeReason, studentNoticeHtml } from './notice';
@@ -30,7 +30,7 @@ const options: ExportOptions = {
 
 async function files(q: Quiz, more: Partial<ExportOptions> = {}) {
   const zip = await JSZip.loadAsync(await buildQtiZip(q, 'launch', { ...options, ...more }));
-  return { assessment: await zip.file('assessment.xml')!.async('string'), meta: await zip.file('assessment_meta.xml')!.async('string') };
+  return { assessment: await zip.file('assessment.xml')!.async('string'), meta: await zip.file(META_PATH)!.async('string') };
 }
 
 const unescape = (xml: string) => xml.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');

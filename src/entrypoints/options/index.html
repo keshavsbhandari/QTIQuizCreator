@@ -430,7 +430,12 @@
 
           <h3>Where it works</h3>
           <label class="switch-row"><input type="checkbox" id="canvasOn" checked /> <span><strong>Work on Canvas pages</strong> · turn off to leave Canvas exactly as it is</span></label>
-          <p>It works on every <code>instructure.com</code> Canvas by itself. If your school's Canvas has an address of its own, add it here; Chrome asks once to let the extension work there.</p>
+          <p>It works on every <code>instructure.com</code> Canvas by itself. For a school's own Canvas on a <code>.edu</code> address (such as <code>canvas.yourschool.edu</code>), turn it on once: Chrome asks to let it work on <code>.edu</code> sites, and it leaves every page there that is not Canvas as it is.</p>
+          <div class="canvas-edu">
+            <button type="button" id="canvasEdu" class="main">Turn on for every school Canvas on .edu</button>
+            <span id="canvasEduState" class="fine"></span>
+          </div>
+          <p>Another address (not <code>.edu</code>)? Add it here; Chrome asks once to let the extension work there.</p>
           <form id="canvasHostForm" class="canvas-host-form">
             <input id="canvasHostInput" type="text" placeholder="canvas.yourschool.edu" aria-label="Your school's Canvas address" autocomplete="off" />
             <button type="submit" class="main">Add</button>

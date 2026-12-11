@@ -73,6 +73,9 @@ export interface PanelQuiz {
   diagrams?: QuizDiagram[];
 }
 
+/** Sent by the background to an open side panel, over its port: close yourself. */
+export const CLOSE_PANEL = 'qtiq:close-panel';
+
 export const PANEL_KEY = 'qtiq:panel';
 
 /**

@@ -1,7 +1,7 @@
 // The Canvas tab: what the extension does on Canvas, where it works, and a live look at the
 // interactive parts and the answer editor.
 
-import { canvasHost, CANVAS_HOSTS_KEY, CANVAS_OFF_KEY, originOf } from '@/lib/canvas/hosts';
+import { canvasHost, CANVAS_HOSTS_KEY, CANVAS_OFF_KEY, EDU_ORIGIN, originOf } from '@/lib/canvas/hosts';
 import { createAnswerEditor, type AnswerEditor } from '@/lib/editor/answer-editor';
 import { $, el, pageTheme, toast } from '@/lib/ui';
 import { sandboxUrl } from '@/lib/widgets/hydrate';
@@ -45,6 +45,18 @@ async function renderHosts() {
   })));
 }
 
+/** Whether every .edu Canvas is on: kept so a click can ask Chrome straight away. */
+let eduOn = false;
+
+async function renderEdu() {
+  eduOn = await chrome.permissions.contains({ origins: [EDU_ORIGIN] }).catch(() => false);
+  const button = $<HTMLButtonElement>('canvasEdu');
+  button.textContent = eduOn ? 'Turn off for .edu' : 'Turn on for every school Canvas on .edu';
+  button.classList.toggle('main', !eduOn);
+  button.classList.toggle('quiet', eduOn);
+  $('canvasEduState').textContent = eduOn ? 'On for every school Canvas on .edu · reload open Canvas tabs' : '';
+}
+
 function drawDemo() {
   demo?.destroy();
   const holder = $('canvasDemo');
@@ -86,6 +98,18 @@ export function renderCanvasView() {
     toast(on.checked ? 'On: Canvas pages get interactive parts and the editor. Reload open Canvas tabs.' : 'Off: Canvas pages are left as they are. Reload open Canvas tabs.');
   });
 
+  $('canvasEdu').addEventListener('click', async () => {
+    // Asked straight from the click: Chrome shows its question only then.
+    if (eduOn) {
+      await chrome.permissions.remove({ origins: [EDU_ORIGIN] }).catch(() => false);
+      toast('Off for .edu. Addresses added below still work.');
+    } else {
+      const allowed = await chrome.permissions.request({ origins: [EDU_ORIGIN] }).catch(() => false);
+      toast(allowed ? 'On for every school Canvas on .edu. Reload open Canvas tabs.' : 'Chrome has not allowed it: nothing changed.');
+    }
+    void renderEdu();
+  });
+
   $('canvasHostForm').addEventListener('submit', async event => {
     event.preventDefault();
     const input = $<HTMLInputElement>('canvasHostInput');
@@ -103,4 +127,5 @@ export function renderCanvasView() {
     void renderHosts();
   });
   void renderHosts();
+  void renderEdu();
 }

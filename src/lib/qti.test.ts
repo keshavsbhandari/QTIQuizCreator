@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { buildQtiZip, openProjectZip, toFileName, toIdentifier, unattachedImages, type ExportOptions } from './qti';
+import { ASSESSMENT_IDENT, buildQtiZip, META_PATH, openProjectZip, toFileName, toIdentifier, unattachedImages, type ExportOptions } from './qti';
 import { questionKey, quizToJson, validateQuiz } from './quiz';
 import type { Quiz, QuizImage } from './types';
 
@@ -34,7 +34,7 @@ function image(questionKey: string, name: string, alt = ''): QuizImage {
 async function unzip(bytes: Uint8Array) {
   const zip = await JSZip.loadAsync(bytes);
   const text = (name: string) => zip.file(name)!.async('string');
-  return { zip, assessment: await text('assessment.xml'), manifest: await text('imsmanifest.xml'), meta: await text('assessment_meta.xml') };
+  return { zip, assessment: await text('assessment.xml'), manifest: await text('imsmanifest.xml'), meta: await text(META_PATH) };
 }
 
 function choicesOf(item: string) {
@@ -117,6 +117,17 @@ it('produces well-formed XML', async () => {
   }
 });
 
+it('puts the settings file where Canvas reads it: under the assessment\'s ident, as the manifest says', async () => {
+  const { zip, assessment, manifest, meta } = await unzip(await buildQtiZip(quiz, 'q', options));
+  // Canvas matches the manifest's href against "<migration id>/assessment_meta.xml"; anywhere else, the
+  // description (and the notice to students) is dropped on import.
+  expect(assessment).toContain(`<assessment ident="${ASSESSMENT_IDENT}"`);
+  expect(META_PATH).toBe(`${ASSESSMENT_IDENT}/assessment_meta.xml`);
+  expect(manifest).toMatch(/type="associatedcontent\/imscc_xmlv1p1\/learning-application-resource" href="assessment\/assessment_meta.xml">\s*<file href="assessment\/assessment_meta.xml"\/>/);
+  expect(zip.file('assessment_meta.xml')).toBeNull();
+  expect(meta).toContain('<quiz identifier=');
+});
+
 it('makes safe identifiers and file names', () => {
   expect(toIdentifier('Unit 01: Quiz/A')).toBe('Unit_01_Quiz_A');
   expect(toIdentifier('2024 quiz')).toBe('quiz_2024_quiz');
@@ -132,7 +143,7 @@ describe('the zip opens again as a project', () => {
     ] };
     const image = { id: 'i1', questionKey: questionKey(quiz.questions[1]!), name: 'pic.png', type: 'image/png', alt: 'A picture', data: new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }), addedAt: 1 };
     const bytes = await buildQtiZip(quiz, 'My quiz', { renderCode: (c: string) => `<pre>${c}</pre>`, defaultLanguage: 'python', pointsPerQuestion: 1, allowedAttempts: 1, shuffleAnswers: false, images: [image] });
-    const meta = await (await JSZip.loadAsync(bytes)).file('assessment_meta.xml')!.async('string');
+    const meta = await (await JSZip.loadAsync(bytes)).file(META_PATH)!.async('string');
     expect(meta).toMatch(/^<\?xml[^>]*\?>\n<!-- qtiquiz-project:[A-Za-z0-9+/=]+ -->\n<quiz /);
     const opened = await openProjectZip(bytes);
     expect(opened.quiz).toEqual(quiz);
@@ -140,6 +151,14 @@ describe('the zip opens again as a project', () => {
     expect(opened.images).toHaveLength(1);
     expect(opened.images[0]).toMatchObject({ questionKey: image.questionKey, name: 'pic.png', alt: 'A picture' });
     expect(new Uint8Array(await opened.images[0]!.data.arrayBuffer())).toEqual(new Uint8Array([137, 80, 78, 71]));
+  });
+
+  it('still opens a zip from an earlier version, with the meta file at the top', async () => {
+    const quiz: Quiz = { title: 'Old', description: '', questions: [{ question: 'Q?', options: [['a', '*', ''], ['b', '', '']] }] };
+    const zip = await JSZip.loadAsync(await buildQtiZip(quiz, 'Old', { renderCode: (c: string) => `<pre>${c}</pre>`, defaultLanguage: 'python', pointsPerQuestion: 1, allowedAttempts: 1, shuffleAnswers: false }));
+    const old = new JSZip();
+    old.file('assessment_meta.xml', await zip.file(META_PATH)!.async('string'));
+    expect((await openProjectZip(await old.generateAsync({ type: 'uint8array' }))).quiz).toEqual(quiz);
   });
 
   it('says so for a zip from elsewhere, or a file that is not a zip', async () => {

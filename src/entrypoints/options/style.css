@@ -18,6 +18,11 @@
   --rim-3: rgb(255 255 255 / 0.6);
   --shadow: 0 1px 1px rgb(30 30 70 / 0.04), 0 10px 30px rgb(40 40 100 / 0.08);
   --shadow-lift: 0 1px 2px rgb(30 30 70 / 0.08), 0 4px 14px rgb(40 40 100 / 0.1);
+  --sheen: rgb(255 255 255 / 0.5);
+  --glow: rgb(255 255 255 / 0.35);
+  --rim-low: rgb(255 255 255 / 0.4);
+  --light: rgb(255 255 255 / 0.55);
+  --spring: cubic-bezier(0.22, 1, 0.36, 1);
 
   /* surfaces inside glass */
   --field: rgb(255 255 255 / 0.72);
@@ -54,6 +59,10 @@
   --rim-3: rgb(255 255 255 / 0.12);
   --shadow: 0 1px 1px rgb(0 0 0 / 0.3), 0 12px 32px rgb(0 0 0 / 0.35);
   --shadow-lift: 0 1px 2px rgb(0 0 0 / 0.4), 0 4px 14px rgb(0 0 0 / 0.3);
+  --sheen: rgb(255 255 255 / 0.07);
+  --glow: rgb(255 255 255 / 0.05);
+  --rim-low: rgb(255 255 255 / 0.06);
+  --light: rgb(255 255 255 / 0.14);
 
   --field: rgb(255 255 255 / 0.06);
   --sunk: rgb(255 255 255 / 0.06);
@@ -119,27 +128,36 @@ kbd {
   white-space: nowrap;
 }
 
-/* ---- glass ---- */
+/* ---- glass ----
+   Thick glass: a blurred, more saturated backdrop; a sheen across the top; a bright rim, strongest
+   where light would hit the top left; a faint glow inside the edge; a soft shadow under it.
+   Glass is never put on glass: inside a fold card, the steps are flat (see "fold cards"). */
 
 .card,
 .preview,
+.panel,
 .top,
 .toast {
-  background: var(--glass);
+  background: linear-gradient(180deg, var(--sheen), transparent 120px), var(--glass);
   -webkit-backdrop-filter: blur(28px) saturate(180%);
   backdrop-filter: blur(28px) saturate(180%);
-  box-shadow: inset 0 1px 0 var(--rim-1), var(--shadow);
+  box-shadow:
+    inset 0 1px 0 var(--rim-1),
+    inset 0 -1px 0 var(--rim-low),
+    inset 0 0 28px var(--glow),
+    var(--shadow);
 }
 
-/* The rim: a light edge, brightest where light would hit the top left. */
 .card,
-.preview {
+.preview,
+.panel {
   position: relative;
   border-radius: var(--radius);
 }
 
 .card::before,
-.preview::before {
+.preview::before,
+.panel::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -152,10 +170,38 @@ kbd {
   pointer-events: none;
 }
 
+/* Interactive glass catches the light where the pointer is (main.ts sets --mx and --my). */
+.strip,
+button.main,
+.icon-button,
+.views,
+.segmented {
+  position: relative;
+  /* clip, not hidden: hidden would stop the strip's name from sticking. */
+  overflow: clip;
+  isolation: isolate;
+}
+
+:is(.strip, button.main, .icon-button, .views, .segmented)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(140px circle at var(--mx, 50%) var(--my, 0%), var(--light), transparent 70%);
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+
+:is(.strip:not([aria-disabled='true']), button.main:not(:disabled), .icon-button, .views, .segmented):hover::after {
+  opacity: 1;
+}
+
 /* Some people ask their system for less transparency: give them solid surfaces. */
 @media (prefers-reduced-transparency: reduce) {
   .card,
   .preview,
+  .panel,
   .top,
   .toast {
     background: var(--glass-solid);
@@ -628,6 +674,15 @@ button.quiet {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
+}
+
+.preview-head .fine {
+  flex: 1;
+}
+
+.preview-head #previewCount {
+  flex: none;
 }
 
 #previewCount:not(:empty) {
@@ -1054,6 +1109,232 @@ fieldset.group legend {
   font-size: 13px;
 }
 
+/* ---- fold cards: Build and Preview, side by side ----
+   Each has a strip down its left edge with an icon and its name. Folded, a card is just its strip.
+   With no quiz, Preview is folded and Build spreads over two columns. */
+
+#view-quiz.deck {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.panel {
+  --radius: 26px;
+  display: flex;
+  min-width: 0;
+  transition: flex 0.55s var(--spring);
+}
+
+.panel-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.panel-build {
+  flex: 0 1 540px;
+}
+
+.deck.preview-folded .panel-build {
+  flex: 1 1 540px;
+}
+
+.panel-build > .panel-body {
+  padding: 14px;
+}
+
+.panel-preview {
+  flex: 1 1 0;
+  position: sticky;
+  top: 72px;
+  max-height: calc(100vh - 92px);
+}
+
+.panel-preview > .panel-body {
+  overflow: auto;
+}
+
+.panel.folded {
+  flex: 0 0 60px;
+  position: sticky;
+  top: 72px;
+  height: calc(100vh - 92px);
+}
+
+.panel.folded > .panel-body {
+  display: none;
+}
+
+.deck.preview-folded .panel-build > .steps {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+
+.deck.preview-folded .panel-build .part-write {
+  grid-row: span 3;
+}
+
+/* Inside a fold card the steps are flat sections, not glass on glass. */
+.panel .card,
+.panel .preview {
+  background: var(--row);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: inset 0 1px 0 var(--rim-2);
+  border: 1px solid var(--edge);
+}
+
+.panel .card::before,
+.panel .preview::before {
+  display: none;
+}
+
+.panel .card {
+  border-radius: 18px;
+}
+
+.panel > .preview {
+  position: static;
+  max-height: none;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+}
+
+.strip {
+  flex: none;
+  align-self: stretch;
+  width: 48px;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 0;
+  border: none;
+  border-right: 1px solid var(--edge);
+  border-radius: var(--radius) 0 0 var(--radius);
+  background: linear-gradient(180deg, var(--tint), transparent 70%);
+  color: var(--brand);
+  box-shadow: none;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.strip:hover:not([aria-disabled='true']) {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--brand) 18%, transparent), transparent 80%);
+}
+
+.strip:active:not([aria-disabled='true']) {
+  transform: none;
+}
+
+.strip[aria-disabled='true'] {
+  cursor: default;
+}
+
+.strip-inner {
+  /* The name stays in view while a long card scrolls past. */
+  position: sticky;
+  top: 92px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.strip svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.strip-label,
+.strip-note {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  white-space: nowrap;
+}
+
+.strip-note {
+  color: var(--faint);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.panel.folded > .strip {
+  width: 100%;
+  border-right: none;
+  border-radius: inherit;
+}
+
+/* Too narrow for two cards side by side: they stack, and each strip becomes a header bar. */
+@media (max-width: 980px) {
+  #view-quiz.deck {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .panel,
+  .panel.folded {
+    flex: none;
+    flex-direction: column;
+    position: relative;
+    top: auto;
+    height: auto;
+    max-height: none;
+  }
+
+  .panel-preview > .panel-body {
+    overflow: visible;
+  }
+
+  .strip,
+  .panel.folded > .strip {
+    width: 100%;
+    height: 46px;
+    flex-direction: row;
+    gap: 10px;
+    padding: 0 18px;
+    border-right: none;
+    border-bottom: 1px solid var(--edge);
+    border-radius: var(--radius) var(--radius) 0 0;
+    background: linear-gradient(90deg, var(--tint), transparent 70%);
+  }
+
+  .panel.folded > .strip {
+    border-bottom: none;
+    border-radius: inherit;
+  }
+
+  .strip-label,
+  .strip-note {
+    writing-mode: horizontal-tb;
+    transform: none;
+  }
+
+  .strip-inner {
+    position: static;
+    flex: 1;
+    flex-direction: row;
+    gap: 10px;
+  }
+
+  .strip-note {
+    margin-left: auto;
+  }
+
+  .deck.preview-folded .panel-build > .steps {
+    grid-template-columns: 1fr;
+  }
+
+  .deck.preview-folded .panel-build .part-write {
+    grid-row: auto;
+  }
+}
+
 /* ---- narrow: Chrome's side panel (or a narrow window) ----
    One column. The Quiz view splits in two: Write (step 1) and Quiz (paste, preview, export, code style). */
 
@@ -1106,6 +1387,10 @@ fieldset.group legend {
     border-radius: 16px;
   }
 
+  .panel > .preview {
+    padding: 16px;
+  }
+
   .question {
     padding: 14px;
   }
@@ -1114,8 +1399,30 @@ fieldset.group legend {
     gap: 8px;
   }
 
+  /* The Build card dissolves: its steps are glass cards of their own again, and can be put in order. */
+  #view-quiz .panel-build,
   #view-quiz .steps {
     display: contents;
+  }
+
+  #view-quiz .panel-build > .strip {
+    display: none;
+  }
+
+  #view-quiz .panel-build .card {
+    background: linear-gradient(180deg, var(--sheen), transparent 120px), var(--glass);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    backdrop-filter: blur(28px) saturate(180%);
+    box-shadow: inset 0 1px 0 var(--rim-1), inset 0 -1px 0 var(--rim-low), inset 0 0 28px var(--glow), var(--shadow);
+    border: none;
+  }
+
+  #view-quiz .panel-build .card::before {
+    display: block;
+  }
+
+  .panel {
+    --radius: 16px;
   }
 
   #view-quiz .part-write {

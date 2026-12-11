@@ -117,13 +117,33 @@ test('step 1 choices change the prompt and can be saved', async () => {
   await expect(page.locator('#topic')).toHaveValue('Hash tables');
 
   await page.click('#deletePreset');
-  await expect(page.locator('#preset option')).toHaveCount(1);
+  await expect(page.locator('#preset optgroup')).toHaveCount(1);
+  await expect(page.locator('#preset option')).toHaveCount(11);
+
+  // An example fills in everything for one department, and cannot be deleted.
+  await page.selectOption('#preset', { label: 'Biology: Cell Structure and Function' });
+  await expect(page.locator('#title')).toHaveValue('Cell Structure and Function');
+  await expect(page.locator('#topic')).toHaveValue('Eukaryotic and prokaryotic cell structure');
+  await expect(page.locator('#numQuestions')).toHaveValue('10');
+  await expect(page.locator('input[name="difficulty"][value="recall"]')).toBeChecked();
+  await expect(page.locator('#deletePreset')).toBeHidden();
+  await expect(prompt).toContainText('organelle functions');
+  // Saving it under a name of your own keeps its settings.
+  await page.click('#savePreset');
+  await expect(page.locator('#presetName')).toHaveValue('Biology quiz');
+  await page.press('#presetName', 'Escape');
+  await page.fill('#title', '');
+  await page.fill('#description', '');
+  await page.fill('#topic', 'Hash tables');
+  await page.fill('#focus', '');
 
   // Put step 1 back for the tests that follow.
   await choose('source', 'files');
   await choose('difficulty', 'balanced');
   await choose('level', 'intro');
-  await choose('kind', 'code-output');
+  // The Biology example asked for concepts and definitions; back to concepts and scenarios.
+  await choose('kind', 'definitions');
+  await choose('kind', 'scenario');
   await page.selectOption('#quizLanguage', 'English');
   await page.close();
 });
@@ -283,5 +303,48 @@ test('page is light by default and the theme button switches to dark', async () 
   await expect(html).toHaveAttribute('data-theme', 'dark');
   await page.click('#themeToggle');
   await expect(html).toHaveAttribute('data-theme', 'light');
+  await page.close();
+});
+
+test('Preview folds away until there is a quiz; Build and Preview fold, never both', async () => {
+  const page = await openApp();
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.fill('#json', '');
+  const build = page.locator('#panelBuild');
+  const preview = page.locator('#panelPreview');
+  const folded = /\bfolded\b/;
+
+  // No quiz: Preview is only its strip, and cannot be opened; Build spreads over two columns.
+  await expect(preview).toHaveClass(folded);
+  await expect(page.locator('#foldPreview')).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.locator('#previewNote')).toHaveText('Paste a quiz to see it');
+  // Folding animates; wait for it to settle.
+  await expect.poll(async () => (await preview.boundingBox())!.width).toBeLessThan(70);
+  const x = async (sel: string) => (await page.locator(sel).boundingBox())!.x;
+  await expect.poll(async () => (await x('.part-paste')) - (await x('.part-write'))).toBeGreaterThan(300);
+  // Clicking it anyway does nothing (forced: Playwright will not click an aria-disabled control).
+  await page.click('#foldPreview', { force: true });
+  await expect(preview).toHaveClass(folded);
+
+  // A quiz opens it.
+  await page.fill('#json', JSON.stringify(QUIZ));
+  await expect(preview).not.toHaveClass(folded);
+  await expect(page.locator('#foldPreview')).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#previewNote')).toHaveText('2 questions');
+  await expect(page.locator('#questions > li').first()).toBeVisible();
+
+  // Folding Build widens the preview; folding Preview then opens Build again.
+  await page.click('#foldBuild');
+  await expect(build).toHaveClass(folded);
+  await expect(page.locator('.part-write')).toBeHidden();
+  await page.click('#foldPreview');
+  await expect(preview).toHaveClass(folded);
+  await expect(build).not.toHaveClass(folded);
+
+  // Cleared: folded again, and Build is open.
+  await page.click('#foldPreview');
+  await page.fill('#json', '');
+  await expect(preview).toHaveClass(folded);
+  await expect(build).not.toHaveClass(folded);
   await page.close();
 });

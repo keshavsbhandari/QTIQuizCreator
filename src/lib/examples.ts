@@ -1,0 +1,168 @@
+// Ready-made step 1 settings, one per department, listed under "Examples" next to saved settings.
+// Each asks for 10 questions on a topic, so the AI can write the quiz without any files.
+// Unlike a saved preset, an example also fills in the title, description, topic and focus.
+
+import type { PromptFields } from './prompt';
+
+export type ExampleValues = Omit<PromptFields, 'quizLanguage' | 'codeLanguage'> & Partial<Pick<PromptFields, 'codeLanguage'>>;
+
+export interface Example {
+  department: string;
+  values: ExampleValues;
+}
+
+const TEN = { source: 'topic', numQuestions: '10', numOptions: '4' } as const;
+
+export const EXAMPLES: Example[] = [
+  {
+    department: 'Computer Science',
+    values: {
+      ...TEN,
+      title: 'Week 4: Loops and Functions',
+      description: 'for and while loops, writing functions, parameters and return values',
+      topic: 'Python loops and functions for first-year programming students',
+      focus: 'off-by-one errors, range(), return vs print, scope of variables',
+      difficulty: 'balanced',
+      level: 'intro',
+      kinds: ['concepts', 'code-output', 'find-bug', 'complete-code'],
+      codeLanguage: 'python',
+      extra: 'Keep every code snippet under 10 lines.',
+    },
+  },
+  {
+    department: 'Mathematics',
+    values: {
+      ...TEN,
+      title: 'Calculus I: Derivatives',
+      description: 'The derivative rules and what a derivative means',
+      topic: 'Derivatives in single-variable calculus',
+      focus: 'power, product, quotient and chain rules; derivative as a rate of change; tangent lines',
+      difficulty: 'balanced',
+      level: 'intermediate',
+      kinds: ['concepts', 'scenario'],
+      extra: 'Write math in plain text with Unicode, such as x², √x and f′(x), not LaTeX. Make wrong options the results of common mistakes.',
+    },
+  },
+  {
+    department: 'Physics',
+    values: {
+      ...TEN,
+      title: "Newton's Laws of Motion",
+      description: 'Force, mass and acceleration, and forces in pairs',
+      topic: "Newton's three laws of motion",
+      focus: 'free-body diagrams, net force, F = ma, action and reaction pairs, friction',
+      difficulty: 'balanced',
+      level: 'intro',
+      kinds: ['concepts', 'scenario'],
+      extra: 'Include three short calculations with SI units. Use g = 9.8 m/s².',
+    },
+  },
+  {
+    department: 'Chemistry',
+    values: {
+      ...TEN,
+      title: 'Chemical Bonding',
+      description: 'Ionic, covalent and metallic bonds, and molecular shape',
+      topic: 'Chemical bonding and molecular geometry',
+      focus: 'electronegativity, Lewis structures, VSEPR shapes, polarity',
+      difficulty: 'balanced',
+      level: 'intro',
+      kinds: ['concepts', 'definitions', 'scenario'],
+      extra: 'Write formulas with Unicode subscripts, such as H₂O and CO₂.',
+    },
+  },
+  {
+    department: 'Biology',
+    values: {
+      ...TEN,
+      title: 'Cell Structure and Function',
+      description: 'Organelles and what they do, in plant and animal cells',
+      topic: 'Eukaryotic and prokaryotic cell structure',
+      focus: 'organelle functions, the cell membrane, differences between plant, animal and bacterial cells',
+      difficulty: 'recall',
+      level: 'intro',
+      kinds: ['concepts', 'definitions'],
+      extra: '',
+    },
+  },
+  {
+    department: 'History',
+    values: {
+      ...TEN,
+      title: 'The Industrial Revolution',
+      description: 'Causes, inventions and how it changed work and cities',
+      topic: 'The Industrial Revolution in Britain, 1760–1850',
+      focus: 'causes, key inventions, factory work, urbanization, social reform',
+      difficulty: 'balanced',
+      level: 'intermediate',
+      kinds: ['concepts', 'scenario'],
+      extra: 'Ask about causes and effects, not only dates and names.',
+    },
+  },
+  {
+    department: 'English & Literature',
+    values: {
+      ...TEN,
+      title: 'Literary Devices',
+      description: 'Recognizing figurative language and its effect',
+      topic: 'Literary devices in poetry and prose',
+      focus: 'metaphor, simile, personification, irony, foreshadowing, alliteration, imagery',
+      difficulty: 'balanced',
+      level: 'intro',
+      kinds: ['definitions', 'scenario'],
+      extra: 'For scenario questions, write a short original example sentence and ask which device it uses. Do not quote published works.',
+    },
+  },
+  {
+    department: 'Economics',
+    values: {
+      ...TEN,
+      title: 'Supply and Demand',
+      description: 'How markets set prices, and what shifts them',
+      topic: 'Supply, demand and market equilibrium',
+      focus: 'shifts vs movements along a curve, equilibrium, price controls, elasticity',
+      difficulty: 'balanced',
+      level: 'intro',
+      kinds: ['concepts', 'scenario'],
+      extra: 'Use everyday markets, such as coffee, concert tickets and rent.',
+    },
+  },
+  {
+    department: 'Psychology',
+    values: {
+      ...TEN,
+      title: 'Research Methods in Psychology',
+      description: 'How psychologists design studies and read results',
+      topic: 'Research methods in psychology',
+      focus: 'independent and dependent variables, correlation vs causation, sampling, ethics, validity',
+      difficulty: 'challenging',
+      level: 'intermediate',
+      kinds: ['concepts', 'scenario'],
+      extra: 'Describe a short made-up study in each scenario question.',
+    },
+  },
+  {
+    department: 'Nursing & Health Sciences',
+    values: {
+      ...TEN,
+      title: 'Safe Medication Administration',
+      description: 'The rights of medication administration and dosage checks',
+      topic: 'Safe medication administration in nursing practice',
+      focus: 'the rights of medication administration, dosage calculation, allergies, reporting errors',
+      difficulty: 'challenging',
+      level: 'intermediate',
+      kinds: ['scenario', 'concepts'],
+      extra: 'Use realistic clinical scenarios without patient names. Include two dosage calculations.',
+    },
+  },
+];
+
+/** The value an example has in the settings list; kept apart from the names of saved settings. */
+export const exampleKey = (index: number) => `example:${index}`;
+
+export function exampleFor(key: string): Example | undefined {
+  const match = /^example:(\d+)$/.exec(key);
+  return match ? EXAMPLES[Number(match[1])] : undefined;
+}
+
+export const exampleName = (example: Example) => `${example.department}: ${example.values.title}`;

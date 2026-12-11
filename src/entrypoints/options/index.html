@@ -33,8 +33,16 @@
 
     <main>
       <!-- Quiz: prompt → paste → code style → export, with a live preview -->
-      <section id="view-quiz" class="view">
-        <div class="steps">
+      <section id="view-quiz" class="view deck">
+        <section id="panelBuild" class="panel panel-build" aria-label="Build the quiz">
+          <button type="button" id="foldBuild" class="strip" aria-controls="buildBody" aria-expanded="true">
+            <span class="strip-inner">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.6 3.4a1.9 1.9 0 0 1 2.7 2.7L7.2 15.2 3.5 16.5l1.3-3.7Z"/><path d="m12.2 4.8 3 3"/></g></svg>
+            <span class="strip-label">Build</span>
+            <span class="strip-note">Prompt · paste · export</span>
+            </span>
+          </button>
+        <div id="buildBody" class="panel-body steps">
           <section class="card part-write" aria-labelledby="h-prompt">
             <h2 id="h-prompt"><span class="no">1</span> Write the prompt</h2>
             <p class="say">Pick what you want, then open ChatGPT or Claude with the prompt already written.</p>
@@ -229,17 +237,27 @@
             </ol>
           </section>
         </div>
+        </section>
 
-        <aside class="preview part-preview" aria-labelledby="h-preview">
+        <aside id="panelPreview" class="panel panel-preview part-preview" aria-labelledby="h-preview">
+          <button type="button" id="foldPreview" class="strip" aria-controls="previewBody" aria-expanded="false">
+            <span class="strip-inner">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.8 10S4.8 4.5 10 4.5 18.2 10 18.2 10 15.2 15.5 10 15.5 1.8 10 1.8 10Z"/><circle cx="10" cy="10" r="2.6"/></g></svg>
+            <span class="strip-label">Preview</span>
+            <span class="strip-note" id="previewNote">Paste a quiz to see it</span>
+            </span>
+          </button>
+          <div id="previewBody" class="panel-body preview">
           <div class="preview-head">
-            <h2 id="h-preview">Preview</h2>
+            <h2 id="h-preview" class="sr-only">Preview</h2>
+            <p class="fine">Correct answers are marked here. In the export, answers are put in a random order.</p>
             <span id="previewCount" class="fine"></span>
           </div>
-          <p class="fine">Correct answers are marked here. In the export, answers are put in a random order.</p>
           <div id="orphans" class="orphans" hidden></div>
           <ol id="questions" class="questions"></ol>
           <p id="previewEmpty" class="empty">Paste a quiz in step 2 to see it here.</p>
           <input id="imageFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden />
+          </div>
         </aside>
       </section>
 

@@ -5,6 +5,7 @@ import { addImage, listImages, removeImage, updateImage } from '@/lib/images';
 import { buildPrompt, chatLink, CHAT_SITES, CODE_KINDS, PRESET_FIELDS, QUIZ_LANGUAGES, splitDifficulty, type ChatSite, type PromptFields, type QuestionKind } from '@/lib/prompt';
 import { unattachedImages } from '@/lib/qti';
 import { $, applyPageTheme, downloadQuizZip, el, exportSummary, fillSelect, PAGE_THEME_KEY, pageTheme, questionCard, renderStatusBox, setupCodeThemeSelect, toast } from '@/lib/ui';
+import { EXAMPLES, exampleFor, exampleKey, exampleName } from '@/lib/examples';
 import { PANEL_KEY, type ChatAnswer, type InsertPromptMessage, type PanelQuiz, type PingMessage } from '@/lib/chat-quiz';
 import { loadDraft, loadPresets, loadSettings, onDraftChanged, onSettingsChanged, saveDraft, savePresets, saveSettings, type Draft, type Preset, type Settings } from '@/lib/storage';
 import { questionKey, validateQuiz } from '@/lib/quiz';
@@ -151,15 +152,32 @@ function promptChanged() {
 
 function renderPresets(selected = '') {
   const select = $<HTMLSelectElement>('preset');
+  const examples = el('optgroup');
+  examples.label = 'Examples: 10 questions on a topic';
+  examples.append(...EXAMPLES.map((example, i) => el('option', { value: exampleKey(i), textContent: exampleName(example) })));
+  const saved = el('optgroup');
+  saved.label = 'Your saved settings';
+  saved.append(...presets.map(p => el('option', { value: p.name, textContent: p.name })));
   select.replaceChildren(
-    el('option', { value: '', textContent: presets.length ? 'Saved settings…' : 'No saved settings yet' }),
-    ...presets.map(p => el('option', { value: p.name, textContent: p.name })),
+    el('option', { value: '', textContent: presets.length ? 'Saved settings and examples…' : 'Examples, or your saved settings…' }),
+    ...(presets.length ? [saved] : []),
+    examples,
   );
   select.value = selected;
-  $('deletePreset').hidden = !selected;
+  $('deletePreset').hidden = !selected || !!exampleFor(selected);
 }
 
 function applyPreset(name: string) {
+  const example = exampleFor(name);
+  if (example) {
+    // An example fills in everything, title and topic too; the quiz and code languages stay as they are.
+    Object.assign(draft, structuredClone(example.values));
+    fillPromptForm();
+    promptChanged();
+    $('deletePreset').hidden = true;
+    toast(`Loaded the ${example.department} example. Change anything, then send it.`);
+    return;
+  }
   const preset = presets.find(p => p.name === name);
   if (!preset) {
     return;
@@ -288,11 +306,86 @@ function imageCard(image: QuizImage): HTMLElement {
 
 let pendingImageKey: string | null = null;
 
+// ---- glass that catches the light: interactive glass brightens where the pointer is ----
+
+const LIT = '.strip, button.main, .icon-button, .views, .segmented';
+
+function setupGlassLight() {
+  let frame = 0;
+  let last: PointerEvent | null = null;
+  document.addEventListener('pointermove', event => {
+    last = event;
+    if (frame) {
+      return;
+    }
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      const target = last && (last.target as Element | null)?.closest<HTMLElement>(LIT);
+      if (target && last) {
+        const box = target.getBoundingClientRect();
+        target.style.setProperty('--mx', `${last.clientX - box.left}px`);
+        target.style.setProperty('--my', `${last.clientY - box.top}px`);
+      }
+    });
+  }, { passive: true });
+}
+
+// ---- fold cards: Build and Preview ----
+
+/** Folded by the person while a quiz is shown. With no quiz, Preview is always folded. */
+let previewFoldedByUser = false;
+let buildFoldedByUser = false;
+let hadQuiz = false;
+
+function renderFolds() {
+  if (quiz && !hadQuiz) {
+    previewFoldedByUser = false; // A new quiz opens the preview.
+  }
+  hadQuiz = !!quiz;
+  const previewFolded = !quiz || previewFoldedByUser;
+  const buildFolded = buildFoldedByUser && !previewFolded; // Never both.
+  const n = quiz?.questions.length ?? 0;
+  for (const [panel, strip, folded] of [
+    [$('panelBuild'), $<HTMLButtonElement>('foldBuild'), buildFolded],
+    [$('panelPreview'), $<HTMLButtonElement>('foldPreview'), previewFolded],
+  ] as const) {
+    panel.classList.toggle('folded', folded);
+    strip.setAttribute('aria-expanded', String(!folded));
+    // Without a quiz there is nothing to show, and Build has to stay open.
+    strip.setAttribute('aria-disabled', String(!quiz));
+  }
+  $('view-quiz').classList.toggle('preview-folded', previewFolded);
+  $('previewNote').textContent = quiz ? `${n} question${n === 1 ? '' : 's'}` : 'Paste a quiz to see it';
+  $('foldPreview').title = !quiz ? 'Paste a quiz in step 2 to see the preview' : previewFolded ? 'Show the preview' : 'Fold the preview';
+  $('foldBuild').title = !quiz ? '' : buildFolded ? 'Show the quiz settings' : 'Fold the quiz settings to widen the preview';
+}
+
+function toggleFold(which: 'build' | 'preview') {
+  if (!quiz) {
+    return;
+  }
+  const buildFolded = $('panelBuild').classList.contains('folded');
+  const previewFolded = $('panelPreview').classList.contains('folded');
+  if (which === 'build') {
+    buildFoldedByUser = !buildFolded;
+    if (buildFoldedByUser) {
+      previewFoldedByUser = false;
+    }
+  } else {
+    previewFoldedByUser = !previewFolded;
+    if (previewFoldedByUser) {
+      buildFoldedByUser = false;
+    }
+  }
+  renderFolds();
+}
+
 function renderPreview() {
   const list = $('questions');
   list.replaceChildren();
   $('previewEmpty').hidden = !!quiz;
   $('previewCount').textContent = quiz ? `${quiz.questions.length} questions` : '';
+  renderFolds();
   ($('download') as HTMLButtonElement).disabled = !quiz;
 
   const orphans = unattachedImages(quiz, images);
@@ -462,7 +555,9 @@ function takeChatQuiz(sent: PanelQuiz | undefined) {
   flushDraft();
   revalidate();
   showView('quiz');
-  (narrow.matches ? $('h-preview') : $('h-paste')).scrollIntoView({ block: 'start' });
+  previewFoldedByUser = false;
+  renderFolds();
+  (narrow.matches ? $('panelPreview') : $('h-paste')).scrollIntoView({ block: 'start' });
   const title = quiz?.title ? `“${quiz.title}”` : 'The quiz';
   toast(`${title} from ${sent.site || 'the chat'} is ready to check and export.`);
 }
@@ -600,12 +695,14 @@ async function init() {
   const presetName = $<HTMLInputElement>('presetName');
   $('savePreset').addEventListener('click', () => {
     presetForm.hidden = false;
-    presetName.value = $<HTMLSelectElement>('preset').value;
+    const chosen = $<HTMLSelectElement>('preset').value;
+    const example = exampleFor(chosen);
+    presetName.value = example ? `${example.department} quiz` : chosen;
     presetName.focus();
   });
   const confirmPreset = async () => {
     const name = presetName.value.trim();
-    if (!name) {
+    if (!name || name.startsWith('example:')) {
       presetName.focus();
       return;
     }
@@ -636,6 +733,9 @@ async function init() {
     button.addEventListener('click', () => void openChat(button.dataset.site as ChatSite));
   }
   $('sendToChat').addEventListener('click', () => void sendToChat());
+  $('foldBuild').addEventListener('click', () => toggleFold('build'));
+  $('foldPreview').addEventListener('click', () => toggleFold('preview'));
+  setupGlassLight();
   if (chrome.tabs) {
     // Follow the tab in front: the button is there only while it is a chat.
     void findChatTab();

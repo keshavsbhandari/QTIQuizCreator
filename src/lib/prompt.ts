@@ -1,0 +1,219 @@
+// The prompt for ChatGPT or Claude, built from the teacher's choices in step 1.
+
+export type Source = 'files' | 'topic' | 'text';
+export type Difficulty = 'recall' | 'balanced' | 'challenging';
+export type Level = 'intro' | 'intermediate' | 'advanced';
+export type QuestionKind = 'concepts' | 'scenario' | 'definitions' | 'code-output' | 'find-bug' | 'complete-code';
+
+export interface PromptFields {
+  title: string;
+  description: string;
+  source: Source;
+  /** The topic, when the source is "topic". */
+  topic: string;
+  /** Optional: what to focus on. */
+  focus: string;
+  numQuestions: string;
+  numOptions: string;
+  difficulty: Difficulty;
+  level: Level;
+  kinds: QuestionKind[];
+  /** Programming language for code questions (an id from LANGUAGES). */
+  codeLanguage: string;
+  /** Language the quiz is written in. */
+  quizLanguage: string;
+  extra: string;
+}
+
+export const DEFAULT_PROMPT_FIELDS: PromptFields = {
+  title: '',
+  description: '',
+  source: 'files',
+  topic: '',
+  focus: '',
+  numQuestions: '10',
+  numOptions: '4',
+  difficulty: 'balanced',
+  level: 'intro',
+  kinds: ['concepts', 'scenario'],
+  codeLanguage: 'python',
+  quizLanguage: 'English',
+  extra: '',
+};
+
+/** The fields a saved preset keeps: everything except what changes every quiz. */
+export const PRESET_FIELDS = ['source', 'numQuestions', 'numOptions', 'difficulty', 'level', 'kinds', 'codeLanguage', 'quizLanguage', 'extra'] as const;
+export type PresetValues = Pick<PromptFields, (typeof PRESET_FIELDS)[number]>;
+
+export const QUIZ_LANGUAGES = [
+  'English', 'Spanish', 'French', 'German', 'Portuguese', 'Italian', 'Hindi', 'Nepali', 'Bengali', 'Urdu',
+  'Arabic', 'Chinese (Simplified)', 'Japanese', 'Korean', 'Vietnamese', 'Turkish',
+];
+
+export const CODE_KINDS: QuestionKind[] = ['code-output', 'find-bug', 'complete-code'];
+
+const CODE_LANGUAGE_NAMES: Record<string, string> = {
+  python: 'Python', java: 'Java', cpp: 'C++', c: 'C', csharp: 'C#', javascript: 'JavaScript', typescript: 'TypeScript',
+  go: 'Go', rust: 'Rust', kotlin: 'Kotlin', swift: 'Swift', php: 'PHP', ruby: 'Ruby', r: 'R', matlab: 'MATLAB',
+  sql: 'SQL', bash: 'Bash', json: 'JSON', xml: 'HTML', css: 'CSS', yaml: 'YAML', plaintext: 'pseudocode',
+};
+
+const LEVELS: Record<Level, string> = {
+  intro: 'an introductory (first-year) course',
+  intermediate: 'an intermediate course',
+  advanced: 'an advanced course',
+};
+
+/** Share of recall / conceptual / challenging questions for each difficulty. */
+const DIFFICULTY_MIX: Record<Difficulty, [number, number, number]> = {
+  recall: [0.6, 0.3, 0.1],
+  balanced: [0.3, 0.5, 0.2],
+  challenging: [0.1, 0.4, 0.5],
+};
+
+/** Splits n questions by the difficulty mix; the counts always add up to n. */
+export function splitDifficulty(n: number, difficulty: Difficulty): [recall: number, conceptual: number, challenging: number] {
+  const shares = DIFFICULTY_MIX[difficulty];
+  const exact = shares.map(share => share * n);
+  const counts = exact.map(Math.floor);
+  let left = n - counts.reduce((a, b) => a + b, 0);
+  // Largest remainder first; ties go to the middle (conceptual) band.
+  const order = [1, 0, 2].sort((a, b) => (exact[b]! - counts[b]!) - (exact[a]! - counts[a]!));
+  for (let i = 0; left > 0; i = (i + 1) % 3, left--) {
+    counts[order[i]!]!++;
+  }
+  return counts as [number, number, number];
+}
+
+function kindLines(kinds: QuestionKind[], language: string): string[] {
+  const lang = CODE_LANGUAGE_NAMES[language] ?? language;
+  const lines: Record<QuestionKind, string> = {
+    concepts: 'Concept questions: test understanding of ideas and why they work, not memorized wording.',
+    scenario: 'Application questions: put an idea into a short, realistic scenario and ask what happens or what to do.',
+    definitions: 'Definition questions: test key terms and what they mean.',
+    'code-output': `Code-tracing questions: show a short ${lang} snippet (at most 12 lines) and ask what it prints or returns. Base the wrong answers on common tracing mistakes.`,
+    'find-bug': `Debugging questions: show a short ${lang} snippet with exactly one bug and ask which change fixes it.`,
+    'complete-code': `Completion questions: show ${lang} code with a blank (____) and ask which option completes it correctly.`,
+  };
+  const chosen = kinds.length ? kinds : DEFAULT_PROMPT_FIELDS.kinds;
+  return chosen.map(kind => `- ${lines[kind]}`);
+}
+
+function clampCount(value: string, fallback: number, min: number, max: number): number {
+  const n = Number.parseInt(value, 10);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+}
+
+/** Sent first when the material comes later: ChatGPT sends a prompt from a link right away. */
+export const WAIT_FOR_MATERIAL =
+  'I will attach the material in my next message. If it is not attached to this conversation yet, ' +
+  'reply only with "Please attach your material and I will write the quiz." and wait for it.';
+
+export const WAIT_FOR_TEXT =
+  'I will paste the material in my next message. If it is not in this conversation yet, ' +
+  'reply only with "Please paste your material and I will write the quiz." and wait for it.';
+
+export function buildPrompt(fields: PromptFields): string {
+  const title = fields.title.trim() || 'Your quiz title';
+  const description = fields.description.trim() || 'A short description for students';
+  const questions = clampCount(fields.numQuestions, 10, 1, 100);
+  const optionCount = clampCount(fields.numOptions, 4, 2, 10);
+  const [recall, conceptual, challenging] = splitDifficulty(questions, fields.difficulty);
+  const kinds = fields.kinds.length ? fields.kinds : DEFAULT_PROMPT_FIELDS.kinds;
+  const hasCode = kinds.some(kind => CODE_KINDS.includes(kind));
+  const english = !fields.quizLanguage || fields.quizLanguage === 'English';
+  const topic = fields.topic.trim();
+
+  const material = {
+    files: 'the files I attach (slides, notes, readings)',
+    text: 'the text I paste',
+    topic: topic ? `this topic: ${topic}` : 'the topic in the title',
+  }[fields.source];
+
+  const exampleOptions = Array.from({ length: optionCount }, (_, i) =>
+    `        ["Option ${i + 1} text", "${i === 0 ? '*' : ''}", "Why option ${i + 1} is right or wrong"]`,
+  ).join(',\n');
+
+  const parts: string[] = [];
+  if (fields.source === 'files') {
+    parts.push(WAIT_FOR_MATERIAL);
+  } else if (fields.source === 'text') {
+    parts.push(WAIT_FOR_TEXT);
+  }
+
+  parts.push(`Write a multiple-choice quiz for ${LEVELS[fields.level]}, based on ${material}.
+
+Title: ${title}
+Description: ${description}${fields.focus.trim() ? `\nFocus on: ${fields.focus.trim()}` : ''}
+Number of questions: ${questions}
+Options per question: ${optionCount}, exactly one correct
+
+Difficulty:
+- ${recall} recall question${recall === 1 ? '' : 's'} (facts and terms straight from the material)
+- ${conceptual} conceptual question${conceptual === 1 ? '' : 's'} (explain, compare, apply)
+- ${challenging} challenging question${challenging === 1 ? '' : 's'} (multi-step reasoning, edge cases, common misconceptions)
+
+Kinds of questions (mix them across the quiz):
+${kindLines(kinds, fields.codeLanguage).join('\n')}`);
+
+  if (!english) {
+    parts.push(`Language: write all quiz text (title, description, questions, options, feedback) in ${fields.quizLanguage}. ` +
+      `Keep the JSON keys and the "*" marker exactly as shown${hasCode ? ', and keep code and code comments as they would appear in a real program' : ''}.`);
+  }
+
+  if (fields.extra.trim()) {
+    parts.push(`Extra instructions:\n${fields.extra.trim()}`);
+  }
+
+  const grounding = fields.source === 'topic'
+    ? '- Stay within the topic and what such a course normally covers. Do not invent facts.'
+    : '- Use only the material I give you. Do not add facts it does not contain.';
+
+  parts.push(`Quality rules:
+${grounding}
+- Each question has exactly one answer that is clearly correct; check every question before you reply.
+- Wrong options are plausible and based on common misconceptions, not jokes.
+- Keep the options of a question about the same length and style, so the longest one is not a giveaway.
+- Spread the correct option across positions; do not always put it first.
+- No "all of the above", "none of the above" or trick wording. Avoid negative questions; if you must use one, write NOT in capitals.
+- Feedback teaches: say why the option is right, or what mistake leads to it.
+- Do not repeat a question or test the same fact twice.${hasCode ? `
+- For code questions, work out what the code really does, line by line, before writing the options. Make sure no wrong option is also true, and that the code runs as shown except for an intended bug.` : ''}`);
+
+  parts.push(`Reply with only the JSON inside one \`\`\`json code block (so the code keeps its indentation when copied), in exactly this format:
+{
+  "title": ${JSON.stringify(title)},
+  "description": ${JSON.stringify(description)},
+  "questions": [
+    {
+      "question": "Question text",
+      "options": [
+${exampleOptions}
+      ]
+    }
+  ]
+}
+
+Rules for the JSON:
+1. Each option is [text, marker, feedback]. The correct option's marker is "*"; the others are "".
+2. Put code in a fenced block with its language, e.g. \`\`\`${hasCode ? fields.codeLanguage || 'python' : 'python'} ... \`\`\`, and short code in \`backticks\`. Write \\n for line breaks inside JSON strings.`);
+
+  return parts.join('\n\n');
+}
+
+/** Chat sites that accept a prompt in the link. Longer prompts are pasted instead. */
+export const CHAT_SITES = {
+  chatgpt: { label: 'ChatGPT', url: (prompt: string) => `https://chatgpt.com/?q=${encodeURIComponent(prompt)}`, home: 'https://chatgpt.com/' },
+  claude: { label: 'Claude', url: (prompt: string) => `https://claude.ai/new?q=${encodeURIComponent(prompt)}`, home: 'https://claude.ai/new' },
+} as const;
+
+export type ChatSite = keyof typeof CHAT_SITES;
+
+/** Browsers and these sites handle links of this length; past it, open the site and paste. */
+export const MAX_PROMPT_URL = 8000;
+
+export function chatLink(site: ChatSite, prompt: string): { url: string; prefilled: boolean } {
+  const target = CHAT_SITES[site];
+  const url = target.url(prompt);
+  return url.length <= MAX_PROMPT_URL ? { url, prefilled: true } : { url: target.home, prefilled: false };
+}

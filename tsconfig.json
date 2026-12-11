@@ -1,0 +1,9 @@
+{
+  "extends": "./.wxt/tsconfig.json",
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "types": ["chrome", "vitest/globals"]
+  },
+  "include": ["src/**/*", "e2e/**/*", "wxt.config.ts", "playwright.config.ts", ".wxt/wxt.d.ts"]
+}

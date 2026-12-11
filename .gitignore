@@ -32,3 +32,9 @@ build/
 
 # Ignore local storage data or session files (if used)
 local_storage/
+
+# WXT and test output
+.output/
+.wxt/
+test-results/
+playwright-report/

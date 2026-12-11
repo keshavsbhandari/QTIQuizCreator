@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="manifest.open_in_tab" content="true" />
+    <title>QTIQuiz Creator</title>
+    <link rel="icon" href="/icon/32.png" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <img src="/icon/48.png" alt="" width="28" height="28" />
+        <span>QTIQuiz Creator</span>
+      </div>
+      <nav class="views" aria-label="Sections">
+        <button type="button" class="view-tab" data-view="quiz" aria-current="page">Quiz</button>
+        <button type="button" class="view-tab" data-view="snippet">Code snippet</button>
+        <button type="button" class="view-tab" data-view="help">Help</button>
+      </nav>
+      <label class="page-theme">
+        <span class="sr-only">Page appearance</span>
+        <select id="pageTheme">
+          <option value="auto">Auto</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+    </header>
+
+    <main>
+      <!-- Quiz: prompt → paste → code style → export, with a live preview -->
+      <section id="view-quiz" class="view">
+        <div class="steps">
+          <section class="card" aria-labelledby="h-prompt">
+            <h2 id="h-prompt"><span class="no">1</span> Write the prompt</h2>
+            <p class="say">Pick what you want, then open ChatGPT or Claude with the prompt already written.</p>
+            <div class="presets">
+              <label for="preset" class="sr-only">Saved settings</label>
+              <select id="preset" aria-label="Saved settings"></select>
+              <button type="button" id="savePreset" class="small">Save settings…</button>
+              <button type="button" id="deletePreset" class="small quiet" hidden>Delete</button>
+            </div>
+            <div id="presetForm" class="preset-form" hidden>
+              <input id="presetName" type="text" placeholder="Name, e.g. CS 1342 weekly quiz" aria-label="Name for these settings" />
+              <button type="button" id="presetSaveConfirm" class="small main">Save</button>
+              <button type="button" id="presetCancel" class="small quiet">Cancel</button>
+            </div>
+
+            <div class="field">
+              <label for="title">Quiz title</label>
+              <input id="title" type="text" placeholder="Unit 6: Recursion" />
+            </div>
+            <div class="field">
+              <label for="description">Description for students</label>
+              <input id="description" type="text" placeholder="Base cases, the call stack and recursive thinking" />
+            </div>
+
+            <fieldset class="group">
+              <legend>What is the quiz on?</legend>
+              <div class="segmented" role="radiogroup">
+                <label><input type="radio" name="source" value="files" /><span>Files I'll attach</span></label>
+                <label><input type="radio" name="source" value="topic" /><span>A topic</span></label>
+                <label><input type="radio" name="source" value="text" /><span>Text I'll paste</span></label>
+              </div>
+              <div class="field" id="topicField">
+                <label for="topic">Topic</label>
+                <input id="topic" type="text" placeholder="Recursion in Python: base cases and the call stack" />
+              </div>
+              <div class="field">
+                <label for="focus">Focus on <span class="optional">(optional)</span></label>
+                <input id="focus" type="text" placeholder="base cases, stack overflow, tail calls" />
+              </div>
+            </fieldset>
+
+            <fieldset class="group">
+              <legend>Questions</legend>
+              <div class="row">
+                <div class="field">
+                  <label for="numQuestions">How many</label>
+                  <input id="numQuestions" type="number" min="1" max="100" />
+                </div>
+                <div class="field">
+                  <label for="numOptions">Options each</label>
+                  <input id="numOptions" type="number" min="2" max="10" />
+                </div>
+              </div>
+              <div class="field">
+                <span class="label" id="difficultyLabel">Difficulty</span>
+                <div class="segmented" role="radiogroup" aria-labelledby="difficultyLabel">
+                  <label><input type="radio" name="difficulty" value="recall" /><span>Mostly recall</span></label>
+                  <label><input type="radio" name="difficulty" value="balanced" /><span>Balanced</span></label>
+                  <label><input type="radio" name="difficulty" value="challenging" /><span>Challenging</span></label>
+                </div>
+                <p id="difficultySplit" class="fine"></p>
+              </div>
+              <div class="field">
+                <span class="label" id="levelLabel">Course level</span>
+                <div class="segmented" role="radiogroup" aria-labelledby="levelLabel">
+                  <label><input type="radio" name="level" value="intro" /><span>Intro</span></label>
+                  <label><input type="radio" name="level" value="intermediate" /><span>Intermediate</span></label>
+                  <label><input type="radio" name="level" value="advanced" /><span>Advanced</span></label>
+                </div>
+              </div>
+            </fieldset>
+
+            <fieldset class="group">
+              <legend>Kinds of questions</legend>
+              <div class="chips">
+                <label><input type="checkbox" name="kind" value="concepts" /><span>Concepts</span></label>
+                <label><input type="checkbox" name="kind" value="scenario" /><span>Apply to a scenario</span></label>
+                <label><input type="checkbox" name="kind" value="definitions" /><span>Definitions</span></label>
+                <label><input type="checkbox" name="kind" value="code-output" /><span>What does this code print?</span></label>
+                <label><input type="checkbox" name="kind" value="find-bug" /><span>Find the bug</span></label>
+                <label><input type="checkbox" name="kind" value="complete-code" /><span>Complete the code</span></label>
+              </div>
+              <div class="row">
+                <div class="field" id="codeLanguageField">
+                  <label for="codeLanguage">Code language</label>
+                  <select id="codeLanguage"></select>
+                </div>
+                <div class="field">
+                  <label for="quizLanguage">Quiz language</label>
+                  <select id="quizLanguage"></select>
+                </div>
+              </div>
+            </fieldset>
+
+            <details class="more">
+              <summary>Extra instructions</summary>
+              <div class="field">
+                <label for="extra" class="sr-only">Extra instructions</label>
+                <textarea id="extra" rows="4" placeholder="Anything else, e.g. &quot;Use examples about file systems&quot; or &quot;Avoid questions on chapter 3.2&quot;"></textarea>
+              </div>
+            </details>
+
+            <details class="more">
+              <summary>See the prompt</summary>
+            <div class="prompt-box">
+              <pre id="promptText" class="prompt-text" tabindex="0"></pre>
+            </div>
+            </details>
+            <div class="row buttons">
+              <button type="button" id="openChatGPT" class="main" data-site="chatgpt">Open in ChatGPT</button>
+              <button type="button" id="openClaude" class="main" data-site="claude">Open in Claude</button>
+            </div>
+            <button type="button" id="copyPrompt">Copy prompt</button>
+            <p class="fine" id="chatHint">The prompt is also copied, in case the site opens with an empty message box. When the AI answers, use the Copy button on its code block and paste the reply into step 2.</p>
+          </section>
+
+          <section class="card" aria-labelledby="h-paste">
+            <h2 id="h-paste"><span class="no">2</span> Paste the quiz</h2>
+            <p class="say">Paste the JSON the AI gave you. Extra text or <code>```json</code> fences around it are fine.</p>
+            <textarea id="json" class="code-input" rows="12" spellcheck="false" placeholder='{ "title": "...", "questions": [ ... ] }'></textarea>
+            <div id="status" class="status" role="status" aria-live="polite"></div>
+          </section>
+
+          <section class="card" aria-labelledby="h-code">
+            <h2 id="h-code">Code style</h2>
+            <p class="say">How code looks in the quiz. Canvas keeps these colors because they are written into the quiz itself.</p>
+            <div class="row">
+              <div class="field">
+                <label for="codeTheme">Color theme</label>
+                <select id="codeTheme"></select>
+              </div>
+              <div class="field narrow">
+                <label for="fontSize">Text size</label>
+                <select id="fontSize">
+                  <option value="12">12 px</option>
+                  <option value="13">13 px</option>
+                  <option value="14">14 px</option>
+                  <option value="15">15 px</option>
+                  <option value="16">16 px</option>
+                  <option value="18">18 px</option>
+                </select>
+              </div>
+            </div>
+            <div class="row">
+              <div class="field">
+                <label for="defaultLanguage">Language when a block does not say</label>
+                <select id="defaultLanguage"></select>
+              </div>
+              <label class="switch">
+                <input id="lineNumbers" type="checkbox" />
+                <span class="track" aria-hidden="true"></span>
+                <span>Line numbers</span>
+              </label>
+            </div>
+            <div id="themeSample" class="sample"></div>
+          </section>
+
+          <section class="card" aria-labelledby="h-export">
+            <h2 id="h-export"><span class="no">3</span> Export for Canvas</h2>
+            <div class="field">
+              <label for="quizName">File name</label>
+              <input id="quizName" type="text" placeholder="Uses the quiz title when empty" />
+            </div>
+            <div class="row">
+              <div class="field">
+                <label for="pointsPerQuestion">Points per question</label>
+                <input id="pointsPerQuestion" type="number" min="0.5" step="0.5" />
+              </div>
+              <div class="field">
+                <label for="allowedAttempts">Attempts</label>
+                <select id="allowedAttempts">
+                  <option value="1">1</option>
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                  <option value="-1">Unlimited</option>
+                </select>
+              </div>
+            </div>
+            <label class="switch">
+              <input id="shuffleAnswers" type="checkbox" />
+              <span class="track" aria-hidden="true"></span>
+              <span>Canvas shuffles the answers for each student</span>
+            </label>
+            <button type="button" id="download" class="main" disabled>Download QTI .zip</button>
+            <p id="exportNote" class="fine"></p>
+            <ol class="fine steps-list">
+              <li>In your Canvas course, open <strong>Settings → Import Course Content</strong>.</li>
+              <li>Choose <strong>QTI .zip file</strong>, pick the zip, and import.</li>
+              <li>The quiz appears unpublished under <strong>Quizzes</strong>. Check it, then publish.</li>
+            </ol>
+          </section>
+        </div>
+
+        <aside class="preview" aria-labelledby="h-preview">
+          <div class="preview-head">
+            <h2 id="h-preview">Preview</h2>
+            <span id="previewCount" class="fine"></span>
+          </div>
+          <p class="fine">Correct answers are marked here. In the export, answers are put in a random order.</p>
+          <div id="orphans" class="orphans" hidden></div>
+          <ol id="questions" class="questions"></ol>
+          <p id="previewEmpty" class="empty">Paste a quiz in step 2 to see it here.</p>
+          <input id="imageFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden />
+        </aside>
+      </section>
+
+      <!-- Code snippet: Code2Canvas, for pages, assignments and announcements -->
+      <section id="view-snippet" class="view" hidden>
+        <div class="steps">
+          <section class="card" aria-labelledby="h-snippet">
+            <h2 id="h-snippet">Code for any Canvas page</h2>
+            <p class="say">Paste code, copy the HTML, and paste it into a Canvas page, assignment or announcement. The style is shared with the Quiz tab.</p>
+            <div class="row">
+              <div class="field">
+                <label for="snippetLanguage">Language</label>
+                <select id="snippetLanguage"></select>
+              </div>
+              <div class="field">
+                <label for="snippetTheme">Color theme</label>
+                <select id="snippetTheme"></select>
+              </div>
+            </div>
+            <label class="switch">
+              <input id="snippetLineNumbers" type="checkbox" />
+              <span class="track" aria-hidden="true"></span>
+              <span>Line numbers</span>
+            </label>
+            <textarea id="snippetCode" class="code-input" rows="14" spellcheck="false"></textarea>
+            <div class="row buttons">
+              <button type="button" id="copySnippet" class="main">Copy for Canvas</button>
+              <button type="button" id="copySnippetSource">Copy HTML source</button>
+            </div>
+            <p class="fine"><strong>Copy for Canvas</strong> pastes straight into the Canvas editor. <strong>Copy HTML source</strong> is for the editor's HTML view (the <code>&lt;/&gt;</code> button).</p>
+          </section>
+        </div>
+        <aside class="preview">
+          <div class="preview-head">
+            <h2>Preview</h2>
+            <span id="snippetDetected" class="fine"></span>
+          </div>
+          <div id="snippetPreview" class="snippet-preview"></div>
+        </aside>
+      </section>
+
+      <section id="view-help" class="view" hidden>
+        <div class="help card">
+          <h2>How it works</h2>
+          <ol>
+            <li><strong>Write the prompt.</strong> Fill in the quiz details and click <strong>Open in ChatGPT</strong> or <strong>Open in Claude</strong>. The chat opens with the prompt written; attach your course material there. (ChatGPT sends the prompt right away, so it will ask you for the material first.)</li>
+            <li><strong>Paste the quiz.</strong> Paste the JSON it returns. Problems are listed by question so you can fix them or ask the AI again.</li>
+            <li><strong>Check the preview.</strong> Add images to any question and pick how code looks.</li>
+            <li><strong>Export.</strong> Download the zip and import it in Canvas under Settings → Import Course Content → QTI .zip file.</li>
+          </ol>
+          <h3>Code</h3>
+          <p>Code in <code>```python</code> … <code>```</code> fences is colored with the theme you pick, in questions, answers and feedback. Short code in single <code>`backticks`</code> is shown in a code font.</p>
+          <h3>Images</h3>
+          <p>Use <strong>Add image</strong> on a question in the preview. Images go inside the zip, and Canvas copies them into the course's Files when you import. Add a short description for students who use screen readers. Images stay attached as long as the question text does not change.</p>
+          <h3>Good to know</h3>
+          <ul>
+            <li>The zip makes a Classic Quiz. Canvas can migrate it to New Quizzes afterwards.</li>
+            <li>Only multiple-choice questions with one correct answer are supported. Math is shown as plain text.</li>
+            <li>The extension sends nothing anywhere. The prompt goes to ChatGPT or Claude only when you open it there, as part of the link.</li>
+          </ul>
+        </div>
+      </section>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,275 @@
+// Loads the built extension in Chromium and uses the page like a teacher would.
+import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import type JSZipType from 'jszip';
+
+// Playwright's ESM loader trips over JSZip's CommonJS build; load it with require.
+const JSZip = createRequire(import.meta.url)('jszip') as typeof JSZipType;
+
+const EXT = join(dirname(fileURLToPath(import.meta.url)), '..', '.output', 'chrome-mv3');
+// 1x1 PNG
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
+const QUIZ = {
+  title: 'Loops & lists',
+  description: 'Week 3',
+  questions: [
+    {
+      question: 'What does this print?\n\n```python\n# sum evens\ntotal = 0\nfor i in range(5):\n    if i % 2 == 0:\n        total += i\nprint(total)\n```',
+      options: [['6', '*', 'Right: 0 + 2 + 4.'], ['4', '', 'Misses 0? No, misses 2.'], ['10', '', 'Adds every number.'], ['`None`', '', 'print shows the value.']],
+    },
+    { question: 'Which keyword starts a loop in `Python`?', options: [['for', '*', ''], ['loop', '', ''], ['repeat', '', '']] },
+  ],
+};
+
+let context: BrowserContext;
+let extId: string;
+
+test.beforeAll(async () => {
+  context = await chromium.launchPersistentContext('', {
+    channel: 'chromium',
+    headless: true,
+    acceptDownloads: true,
+    args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+  });
+  let [worker] = context.serviceWorkers();
+  worker ??= await context.waitForEvent('serviceworker');
+  extId = worker.url().split('/')[2]!;
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+});
+
+test.afterAll(async () => {
+  await context.close();
+});
+
+async function openApp(): Promise<Page> {
+  const page = await context.newPage();
+  await page.goto(`chrome-extension://${extId}/options.html`);
+  await expect(page.locator('body[data-ready="true"]')).toBeVisible();
+  return page;
+}
+
+test('builds the prompt from the form', async () => {
+  const page = await openApp();
+  await page.fill('#title', 'Unit 3 quiz');
+  await page.fill('#numQuestions', '6');
+  await expect(page.locator('#promptText')).toContainText('Title: Unit 3 quiz');
+  await expect(page.locator('#promptText')).toContainText('Number of questions: 6');
+  await page.click('#copyPrompt');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Unit 3 quiz');
+  await page.close();
+});
+
+test('step 1 choices change the prompt and can be saved', async () => {
+  const page = await openApp();
+  const prompt = page.locator('#promptText');
+  const choose = (name: string, value: string) => page.click(`label:has(input[name="${name}"][value="${value}"])`);
+
+  // Files by default: the topic box stays hidden and the AI is told to wait.
+  await expect(page.locator('#topicField')).toBeHidden();
+  await expect(prompt).toContainText('Please attach your material');
+
+  await choose('source', 'topic');
+  await expect(page.locator('#topicField')).toBeVisible();
+  await page.fill('#topic', 'Hash tables');
+  await expect(prompt).toContainText('based on this topic: Hash tables');
+  await expect(prompt).not.toContainText('Please attach');
+
+  await page.fill('#numQuestions', '10');
+  await choose('difficulty', 'challenging');
+  await expect(page.locator('#difficultySplit')).toHaveText('1 recall · 4 conceptual · 5 challenging');
+  await choose('level', 'advanced');
+  await expect(prompt).toContainText('for an advanced course');
+
+  // Code language only matters once a code question kind is on.
+  await expect(page.locator('#codeLanguageField')).toBeHidden();
+  await choose('kind', 'code-output');
+  await expect(page.locator('#codeLanguageField')).toBeVisible();
+  await page.selectOption('#codeLanguage', 'java');
+  await expect(prompt).toContainText('short Java snippet');
+  await page.selectOption('#quizLanguage', 'Spanish');
+  await expect(prompt).toContainText('in Spanish');
+
+  // Save these choices, change them, then load them back.
+  await page.click('#savePreset');
+  await page.fill('#presetName', 'Data structures weekly');
+  await page.press('#presetName', 'Enter');
+  await expect(page.locator('#toast')).toContainText('Saved “Data structures weekly”');
+  await choose('difficulty', 'recall');
+  await choose('source', 'files');
+  await expect(page.locator('#difficultySplit')).toHaveText('6 recall · 3 conceptual · 1 challenging');
+
+  await page.reload();
+  await page.waitForSelector('body[data-ready="true"]');
+  // The draft itself survives a reload.
+  await expect(page.locator('input[name="difficulty"][value="recall"]')).toBeChecked();
+  await page.selectOption('#preset', 'Data structures weekly');
+  await expect(page.locator('input[name="difficulty"][value="challenging"]')).toBeChecked();
+  await expect(page.locator('input[name="source"][value="topic"]')).toBeChecked();
+  await expect(page.locator('input[name="kind"][value="code-output"]')).toBeChecked();
+  await expect(page.locator('#codeLanguage')).toHaveValue('java');
+  // The topic is not part of a preset: it changes every quiz.
+  await expect(page.locator('#topic')).toHaveValue('Hash tables');
+
+  await page.click('#deletePreset');
+  await expect(page.locator('#preset option')).toHaveCount(1);
+
+  // Put step 1 back for the tests that follow.
+  await choose('source', 'files');
+  await choose('difficulty', 'balanced');
+  await choose('level', 'intro');
+  await choose('kind', 'code-output');
+  await page.selectOption('#quizLanguage', 'English');
+  await page.close();
+});
+
+test('opens ChatGPT and Claude with the prompt written in', async () => {
+  // Never reach the real sites from tests.
+  await context.route(/^https:\/\/(chatgpt\.com|claude\.ai)\//, route => route.fulfill({ body: 'stub', contentType: 'text/plain' }));
+  const page = await openApp();
+  await page.fill('#title', 'Recursion');
+  for (const [button, base] of [['#openChatGPT', 'https://chatgpt.com/?q='], ['#openClaude', 'https://claude.ai/new?q=']] as const) {
+    const opened = context.waitForEvent('page');
+    await page.click(button);
+    const tab = await opened;
+    await tab.waitForLoadState();
+    expect(tab.url().startsWith(base)).toBe(true);
+    const prompt = decodeURIComponent(tab.url().slice(base.length));
+    expect(prompt).toContain('Title: Recursion');
+    expect(prompt).toContain('Please attach your material');
+    // The prompt is copied too, for a site that opens with an empty box.
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(prompt);
+    await tab.close();
+  }
+  await expect(page.locator('#toast')).toContainText('Attach your material in Claude');
+  await context.unroute(/^https:\/\/(chatgpt\.com|claude\.ai)\//);
+  await page.close();
+});
+
+test('shows problems for a broken quiz and blocks export', async () => {
+  const page = await openApp();
+  await page.fill('#json', JSON.stringify({ title: 'x', questions: [{ question: 'q', options: [['a', '', ''], ['b', '', '']] }] }));
+  await expect(page.locator('#status.bad')).toContainText('Question 1: mark exactly 1 correct option');
+  await expect(page.locator('#download')).toBeDisabled();
+  await page.close();
+});
+
+test('colors code inline, follows the chosen theme and line numbers, and exports images', async () => {
+  const page = await openApp();
+  await page.fill('#json', 'Here is the quiz:\n```json\n' + JSON.stringify(QUIZ, null, 2) + '\n```');
+  await expect(page.locator('#status.ok')).toContainText('2 questions');
+  const questions = page.locator('#questions > li');
+  await expect(questions).toHaveCount(2);
+
+  // Code is colored with inline styles only: no classes for Canvas to strip.
+  const firstBody = questions.nth(0).locator('.canvas-html').first();
+  const html = await firstBody.innerHTML();
+  expect(html).not.toContain('class=');
+  expect(html).toMatch(/<span style="color:#[0-9a-f]{6}/);
+  expect(await firstBody.locator('pre').innerText()).toContain('for i in range(5):\n    if i % 2 == 0:');
+  // inline `code` in an option
+  await expect(questions.nth(0).locator('.answer code')).toHaveText('None');
+
+  // Theme choice changes the colors that will be written into the quiz.
+  await page.selectOption('#codeTheme', 'github');
+  await expect(firstBody.locator('pre').first()).toHaveAttribute('style', /background:#ffffff/);
+  const githubKeyword = await firstBody.locator('span', { hasText: /^for$/ }).first().getAttribute('style');
+  await page.selectOption('#codeTheme', 'monokai');
+  await expect(firstBody.locator('pre').first()).toHaveAttribute('style', /background:#272822/);
+  const monokaiKeyword = await firstBody.locator('span', { hasText: /^for$/ }).first().getAttribute('style');
+  expect(githubKeyword).not.toBe(monokaiKeyword);
+
+  // Line numbers: a gutter with one number per line, multi-line tokens intact.
+  await page.check('#lineNumbers', { force: true });
+  const table = firstBody.locator('table');
+  await expect(table).toHaveCount(1);
+  expect(await table.locator('pre').first().innerText()).toBe('1\n2\n3\n4\n5\n6');
+  await page.selectOption('#fontSize', '16');
+  await expect(table.locator('pre').nth(1)).toHaveAttribute('style', /font-size:16px/);
+
+  // Attach an image to question 1 and describe it.
+  const chooser = page.waitForEvent('filechooser');
+  await questions.nth(0).getByRole('button', { name: 'Add image' }).click();
+  await (await chooser).setFiles({ name: 'loop trace.png', mimeType: 'image/png', buffer: PNG });
+  await expect(questions.nth(0).locator('.image')).toHaveCount(1);
+  await questions.nth(0).locator('.image input').fill('Trace table of the loop');
+  await questions.nth(0).locator('.image input').press('Tab');
+  await expect(questions.nth(0).locator('.canvas-html img')).toHaveCount(1);
+
+  // Export settings, then download.
+  await page.fill('#quizName', 'week3: loops');
+  await page.fill('#pointsPerQuestion', '2');
+  await page.locator('#pointsPerQuestion').press('Tab');
+  await expect(page.locator('#exportNote')).toHaveText('week3_ loops.zip · 2 questions · 4 points · 1 image');
+  const downloading = page.waitForEvent('download');
+  await page.click('#download');
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe('week3_ loops.zip');
+  const zip = await JSZip.loadAsync(readFileSync((await download.path())!));
+
+  const assessment = await zip.file('assessment.xml')!.async('string');
+  const manifest = await zip.file('imsmanifest.xml')!.async('string');
+  const meta = await zip.file('assessment_meta.xml')!.async('string');
+  expect(zip.file('web_resources/Uploaded Media/q01-loop-trace.png')).not.toBeNull();
+  expect(assessment).toContain('<img src="$IMS-CC-FILEBASE$/Uploaded%20Media/q01-loop-trace.png" alt="Trace table of the loop"');
+  expect(manifest).toContain('<file href="web_resources/Uploaded Media/q01-loop-trace.png"/>');
+  expect(meta).toContain('<points_possible>4.0</points_possible>');
+  // The exported code matches the preview: Monokai, line numbers, 16px, inline styles only.
+  expect(assessment).toContain('background:#272822');
+  expect(assessment).toContain('font-size:16px');
+  expect(assessment).not.toMatch(/class="hljs/);
+
+  const dir = mkdtempSync(join(tmpdir(), 'qti-e2e-'));
+  for (const [name, xml] of Object.entries({ assessment, manifest, meta })) {
+    writeFileSync(join(dir, `${name}.xml`), xml);
+    execFileSync('xmllint', ['--noout', join(dir, `${name}.xml`)]);
+  }
+
+  // Everything is still there after reopening the page.
+  await page.reload();
+  await expect(page.locator('body[data-ready="true"]')).toBeVisible();
+  await expect(page.locator('#questions > li')).toHaveCount(2);
+  await expect(page.locator('#codeTheme')).toHaveValue('monokai');
+  await expect(page.locator('#lineNumbers')).toBeChecked();
+  await expect(page.locator('#questions > li').nth(0).locator('.image input')).toHaveValue('Trace table of the loop');
+
+  // Changing the question text detaches its image, and the page says so.
+  await page.fill('#json', JSON.stringify({ ...QUIZ, questions: [{ ...QUIZ.questions[0]!, question: 'Edited question' }, QUIZ.questions[1]!] }));
+  await expect(page.locator('#orphans')).toContainText('1 image belongs to a question that is no longer in this quiz');
+  await page.getByRole('button', { name: 'Remove them' }).click();
+  await expect(page.locator('#orphans')).toBeHidden();
+  await page.close();
+});
+
+test('code snippet tab copies Canvas HTML', async () => {
+  const page = await openApp();
+  await page.click('.view-tab[data-view="snippet"]');
+  await page.fill('#snippetCode', 'import java.util.ArrayList;\n\npublic class Hi {\n  public static void main(String[] args) {\n    ArrayList<String> names = new ArrayList<>();\n    System.out.println(names.size());\n  }\n}');
+  await expect(page.locator('#snippetDetected')).toContainText('Detected: Java');
+  await expect(page.locator('#snippetPreview pre').last()).toContainText('public class Hi');
+  // The snippet tab's theme control changes the shared code style.
+  await page.selectOption('#snippetTheme', 'nord');
+  await expect(page.locator('#snippetPreview > *').first()).toHaveAttribute('style', /background:#2e3440/);
+  await page.click('.view-tab[data-view="quiz"]');
+  await expect(page.locator('#codeTheme')).toHaveValue('nord');
+  await page.click('.view-tab[data-view="snippet"]');
+  await page.click('#copySnippetSource');
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toMatch(/^<(pre|div) style="/);
+  expect(copied).not.toContain('class=');
+  await page.close();
+});
+
+test('page appearance can be forced dark', async () => {
+  const page = await openApp();
+  await page.selectOption('#pageTheme', 'dark');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(23, 23, 26)');
+  await page.selectOption('#pageTheme', 'auto');
+  await page.close();
+});

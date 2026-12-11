@@ -1,0 +1,28 @@
+{
+  "name": "qti-quiz-creator",
+  "version": "0.4.0",
+  "private": true,
+  "description": "Write a multiple-choice quiz with an AI tool, preview it with colored code and images, and export a Canvas QTI zip.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "wxt",
+    "build": "wxt build && node scripts/check-no-remote-code.mjs",
+    "zip": "wxt zip && node scripts/check-no-remote-code.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "npm run build && playwright test",
+    "postinstall": "wxt prepare"
+  },
+  "dependencies": {
+    "highlight.js": "11.12.0",
+    "jszip": "^3.10.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.1",
+    "@types/chrome": "^0.1.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.0.5",
+    "wxt": "^0.21.5"
+  }
+}

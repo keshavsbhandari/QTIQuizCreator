@@ -15,8 +15,8 @@ export default defineConfig({
     side_panel: { default_path: 'options.html' },
     commands: {
       'open-side-panel': {
-        // Cmd+Shift+Q on a Mac, Ctrl+Shift+Q elsewhere. People can change it at chrome://extensions/shortcuts.
-        suggested_key: { default: 'Ctrl+Shift+Q', mac: 'Command+Shift+Q' },
+        // Alt+Shift+Q, which is Option+Shift+Q on a Mac. People can change it at chrome://extensions/shortcuts.
+        suggested_key: { default: 'Alt+Shift+Q', mac: 'Alt+Shift+Q' },
         description: 'Open QTIQuiz Creator in the side panel',
       },
     },

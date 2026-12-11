@@ -6,7 +6,7 @@ Everything runs in your browser. The extension talks to no server. It asks for `
 
 ## How to use it
 
-Open ChatGPT or Claude and press **⌘⇧Q** (Ctrl+Shift+Q on Windows), or click the toolbar icon. QTIQuiz Creator opens in Chrome's side panel, beside the chat.
+Open ChatGPT or Claude and press **⌥⇧Q** (Option+Shift+Q; Alt+Shift+Q on Windows), or click the toolbar icon. QTIQuiz Creator opens in Chrome's side panel, beside the chat.
 
 1. **Write:** fill in the quiz details, then click **Put the prompt in this chat**. The prompt goes into the chat's message box; attach your material and send.
 2. **Quiz:** when the reply with the quiz arrives, it opens in the panel by itself: checked, previewed and ready to download.

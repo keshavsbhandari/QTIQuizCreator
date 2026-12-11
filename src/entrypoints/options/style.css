@@ -3247,6 +3247,14 @@ qqc-interactive {
   accent-color: var(--brand);
 }
 
+.canvas-edu {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 14px;
+}
+
 .canvas-host-form {
   display: flex;
   gap: 8px;

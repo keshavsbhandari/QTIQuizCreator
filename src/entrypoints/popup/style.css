@@ -158,3 +158,18 @@ body.again button.tour:hover {
   color: var(--brand);
   filter: none;
 }
+
+/* For students: every school Canvas on .edu, in one click. */
+.canvas-edu {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--edge);
+}
+
+.canvas-edu button {
+  width: 100%;
+}
+
+.canvas-edu .note {
+  display: block;
+}

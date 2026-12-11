@@ -79,13 +79,24 @@ export const EDITOR_CSS = /* css */ `
 @keyframes blink { to { visibility: hidden; } }
 .ProseMirror-selectednode { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 
+/* Parts kept as they came: shown as they are, not written in. */
+.keep { position: relative; margin: .8em 0; padding: 22px 10px 10px; border: 1px dashed var(--line); border-radius: 12px; }
+.keep.ProseMirror-selectednode, .keep-inline.ProseMirror-selectednode { outline: 2px solid var(--accent); outline-offset: 2px; }
+.keep-tag { position: absolute; top: 4px; left: 10px; color: var(--muted); font: 600 10px/1.4 system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; }
+.keep-body { display: block; overflow-x: auto; }
+/* Shown with only its own (inline) styles, as students see it: none of the editor's own for code and tables. */
+.ProseMirror .keep-body :is(pre, code, table, tr, td, th, p) { all: revert; }
+.ProseMirror .keep-body pre::after { content: none; }
+.keep-inline .keep-body { display: inline; }
+.keep-body img { max-width: 100%; height: auto; }
 .math-inline { cursor: pointer; padding: 0 2px; border-radius: 5px; }
 .math-inline:hover, .math-block:hover { background: var(--accent-soft); }
 .math-block { cursor: pointer; display: block; text-align: center; padding: 8px; border-radius: 10px; margin: .6em 0; }
 .math-inline.picked, .math-block.picked { background: var(--accent-soft); }
 .empty { color: var(--muted); font-style: italic; font-size: .9em; }
 .bad { color: var(--bad); font-family: var(--mono); font-size: .9em; }
-math { font-size: 1.08em; }
+/* A font with math tables, as the system has one (none is fetched): without, Chrome draws \bar and \overline with no bar. */
+math { font-size: 1.08em; font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", math; }
 
 .foot { display: flex; align-items: center; gap: 12px; padding: 7px 14px 9px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .foot .hint b { font-weight: 600; color: var(--ink); opacity: .8; }
@@ -131,4 +142,17 @@ math { font-size: 1.08em; }
 :host([data-theme="dark"]) .hljs-title, :host([data-theme="dark"]) .hljs-section { color: #dcbdfb; }
 :host([data-theme="dark"]) .hljs-number, :host([data-theme="dark"]) .hljs-literal, :host([data-theme="dark"]) .hljs-variable, :host([data-theme="dark"]) .hljs-type, :host([data-theme="dark"]) .hljs-attribute { color: #6cb6ff; }
 :host([data-theme="dark"]) .hljs-comment, :host([data-theme="dark"]) .hljs-quote, :host([data-theme="dark"]) .hljs-meta { color: #768390; }
+/* Code's own bright or dark, where the student chose one (the page's light or dark otherwise). */
+:host([data-code="light"]) .ProseMirror pre { background: #f6f8fa; color: #24292f; }
+:host([data-code="light"]) pre .hljs-keyword, :host([data-code="light"]) pre .hljs-selector-tag, :host([data-code="light"]) pre .hljs-built_in, :host([data-code="light"]) pre .hljs-name, :host([data-code="light"]) pre .hljs-tag { color: #cf222e; }
+:host([data-code="light"]) pre .hljs-string, :host([data-code="light"]) pre .hljs-attr, :host([data-code="light"]) pre .hljs-symbol, :host([data-code="light"]) pre .hljs-bullet, :host([data-code="light"]) pre .hljs-addition, :host([data-code="light"]) pre .hljs-regexp { color: #0a3069; }
+:host([data-code="light"]) pre .hljs-title, :host([data-code="light"]) pre .hljs-section { color: #8250df; }
+:host([data-code="light"]) pre .hljs-number, :host([data-code="light"]) pre .hljs-literal, :host([data-code="light"]) pre .hljs-variable, :host([data-code="light"]) pre .hljs-template-variable, :host([data-code="light"]) pre .hljs-attribute, :host([data-code="light"]) pre .hljs-type { color: #0550ae; }
+:host([data-code="light"]) pre .hljs-comment, :host([data-code="light"]) pre .hljs-quote, :host([data-code="light"]) pre .hljs-meta { color: #6e7781; }
+:host([data-code="dark"]) .ProseMirror pre { background: #22272e; color: #adbac7; }
+:host([data-code="dark"]) pre .hljs-keyword, :host([data-code="dark"]) pre .hljs-selector-tag, :host([data-code="dark"]) pre .hljs-built_in, :host([data-code="dark"]) pre .hljs-name, :host([data-code="dark"]) pre .hljs-tag { color: #f47067; }
+:host([data-code="dark"]) pre .hljs-string, :host([data-code="dark"]) pre .hljs-attr, :host([data-code="dark"]) pre .hljs-symbol, :host([data-code="dark"]) pre .hljs-bullet, :host([data-code="dark"]) pre .hljs-addition, :host([data-code="dark"]) pre .hljs-regexp { color: #96d0ff; }
+:host([data-code="dark"]) pre .hljs-title, :host([data-code="dark"]) pre .hljs-section { color: #dcbdfb; }
+:host([data-code="dark"]) pre .hljs-number, :host([data-code="dark"]) pre .hljs-literal, :host([data-code="dark"]) pre .hljs-variable, :host([data-code="dark"]) pre .hljs-template-variable, :host([data-code="dark"]) pre .hljs-attribute, :host([data-code="dark"]) pre .hljs-type { color: #6cb6ff; }
+:host([data-code="dark"]) pre .hljs-comment, :host([data-code="dark"]) pre .hljs-quote, :host([data-code="dark"]) pre .hljs-meta { color: #768390; }
 `;

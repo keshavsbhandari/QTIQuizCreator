@@ -9,7 +9,7 @@ import { $, applyPageTheme, downloadQuizZip, el, exportSummary, fillSelect, PAGE
 import { showShortcut } from '@/lib/shortcut';
 import { EXAMPLES, exampleFor, exampleKey, exampleName } from '@/lib/examples';
 import { cleanSvg, IMAGE_DONE_KEY, IMAGE_HOSTS, IMAGE_WAIT_KEY, IMAGE_WAIT_MS, svgTitle, type ImageDone, type ImageKind, type PendingImage } from '@/lib/chat-image';
-import { isChatUrl, SITE_NAMES, PANEL_KEY, REDO_KEY, type ChatAnswer, type InsertPromptMessage, type PanelQuiz, type PendingRedo, type PingMessage } from '@/lib/chat-quiz';
+import { CLOSE_PANEL, isChatUrl, SITE_NAMES, PANEL_KEY, REDO_KEY, type ChatAnswer, type InsertPromptMessage, type PanelQuiz, type PendingRedo, type PingMessage } from '@/lib/chat-quiz';
 import { openTry } from './try';
 import { renderCanvasView } from './canvas-view';
 import { createConfigDoc, imagesForKind, type ConfigDoc } from './configdoc';
@@ -1538,8 +1538,20 @@ async function tellPanelOpen() {
   const connect = () => {
     const port = chrome.runtime.connect({ name: `qtiq-panel:${tab.id}` });
     port.onDisconnect.addListener(() => setTimeout(connect, 300));
+    // The icon or the shortcut pressed while open, or the tab gone from its chat.
+    port.onMessage.addListener((message: { type?: string }) => {
+      if (message?.type === CLOSE_PANEL) {
+        window.close();
+      }
+    });
   };
   connect();
+  // And by itself: the panel is for a chat, so it closes when its tab goes somewhere else.
+  chrome.tabs.onUpdated.addListener((tabId, change, now) => {
+    if (tabId === tab.id && (change.url !== undefined || change.status === 'loading') && !isChatUrl(now.url)) {
+      window.close();
+    }
+  });
 }
 
 function revalidate() {

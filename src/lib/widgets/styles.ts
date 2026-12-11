@@ -91,6 +91,9 @@ select { font: inherit; color: var(--ink); background: var(--card); border: 1px 
   background: #16151f; color: #e8e6f5; font: 13px/1.55 var(--mono); }
 .gutter { padding: 10px 8px 10px 12px; text-align: right; color: #6c6a85; user-select: none; white-space: pre; }
 .code textarea { all: unset; display: block; white-space: pre; overflow: auto; padding: 10px 12px; min-height: 140px; max-height: 420px; tab-size: 2; caret-color: #a99dff; }
+:host([data-code="light"]) .code { background: #f6f8fa; color: #24292f; }
+:host([data-code="light"]) .gutter { color: #8c959f; }
+:host([data-code="light"]) .code textarea { caret-color: #534ab7; }
 .console { border-radius: 12px; background: var(--soft); border: 1px solid var(--line); font: 12.5px/1.5 var(--mono); padding: 10px 12px; min-height: 44px; max-height: 240px; overflow: auto; white-space: pre-wrap; }
 .console .err { color: var(--bad); }
 .console .info { color: var(--muted); }

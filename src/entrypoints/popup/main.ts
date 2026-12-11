@@ -1,5 +1,6 @@
 import './style.css';
 import { isChatUrl, SITE_NAMES } from '@/lib/chat-quiz';
+import { EDU_ORIGIN } from '@/lib/canvas/hosts';
 import { showShortcut } from '@/lib/shortcut';
 
 // The toolbar popup, shown on pages that are not a chat: the app belongs beside ChatGPT, Claude or Gemini.
@@ -62,4 +63,14 @@ document.getElementById('tour')!.addEventListener('click', () => {
 void chrome.commands.getAll().then(commands => {
   const shortcut = commands.find(c => c.name === 'open-side-panel')?.shortcut;
   showShortcut(document.getElementById('shortcut')!, shortcut);
+});
+
+// Students on a school's own Canvas: every .edu address in one click (the app's Canvas tab has the rest).
+const eduBox = document.getElementById('canvasEduBox')!;
+void chrome.permissions.contains({ origins: [EDU_ORIGIN] }).then(on => (eduBox.hidden = on), () => undefined);
+document.getElementById('canvasEdu')!.addEventListener('click', async () => {
+  const allowed = await chrome.permissions.request({ origins: [EDU_ORIGIN] }).catch(() => false);
+  document.getElementById('canvasEduNote')!.textContent = allowed
+    ? 'On. Reload your Canvas tab to start the quiz.'
+    : 'Chrome has not allowed it. Try again, or add your Canvas address in the app, under Canvas.';
 });

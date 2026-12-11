@@ -1,5 +1,7 @@
 // A school's own Canvas address (canvas.example.edu): the extension runs on instructure.com by
-// itself, and on another address once it is added in the app and Chrome is allowed to reach it.
+// itself, and on another address once it is added in the app and Chrome is allowed to reach it. Every
+// .edu address can be allowed in one click instead: Chrome cannot match canvas.*.edu, only *.edu, so
+// there the extension first checks that the page is Canvas and leaves any other site alone.
 
 export const CANVAS_HOSTS_KEY = 'canvasHosts';
 /** Turned off in the app: the extension leaves Canvas pages as they are. */
@@ -22,14 +24,37 @@ export function canvasHost(input: string): string | null {
 
 export const originOf = (host: string) => `https://${host}/*`;
 
+/** Every school Canvas on a .edu address, allowed in one click. */
+export const EDU_ORIGIN = 'https://*.edu/*';
+
+/** The addresses the Canvas scripts run on: each one added, and every .edu, where Chrome allows them. */
+export async function canvasOrigins(hosts: string[], allowed: (origin: string) => Promise<boolean>): Promise<string[]> {
+  const origins: string[] = [];
+  for (const origin of [...hosts.map(originOf), EDU_ORIGIN]) {
+    if (await allowed(origin)) origins.push(origin);
+  }
+  return origins;
+}
+
+/**
+ * Whether the page is Canvas itself, for addresses that hold other sites too (every .edu). Canvas
+ * writes its settings into the page (ENV, with the school's account) and lays out #application.
+ */
+export function isCanvasPage(doc: Document): boolean {
+  if (doc.querySelector('#application') && doc.querySelector('.ic-app-header, .ic-Layout-contentMain, .ic-Layout-wrapper')) {
+    return true;
+  }
+  return Array.from(doc.scripts).some(s => !s.src && /\bENV\s*=\s*\{/.test(s.textContent ?? '') && (s.textContent ?? '').includes('DOMAIN_ROOT_ACCOUNT_ID'));
+}
+
+/** instructure.com is Canvas's own (and New Quizzes' frames); anywhere else, only Canvas pages. */
+export const shouldRunHere = (doc: Document) => /(^|\.)instructure\.com$/.test(doc.location?.hostname ?? '') || isCanvasPage(doc);
+
 /** Registers the Canvas scripts on the added addresses that Chrome lets the extension reach. */
 export async function syncCanvasScripts(): Promise<string[]> {
   const stored = (await chrome.storage.local.get(CANVAS_HOSTS_KEY))[CANVAS_HOSTS_KEY];
   const hosts = Array.isArray(stored) ? stored.filter((h): h is string => typeof h === 'string') : [];
-  const granted: string[] = [];
-  for (const host of hosts) {
-    if (await chrome.permissions.contains({ origins: [originOf(host)] }).catch(() => false)) granted.push(originOf(host));
-  }
+  const granted = await canvasOrigins(hosts, origin => chrome.permissions.contains({ origins: [origin] }).catch(() => false));
   await chrome.scripting.unregisterContentScripts({ ids: CANVAS_SCRIPT_IDS }).catch(() => undefined);
   if (granted.length) {
     await chrome.scripting.registerContentScripts([

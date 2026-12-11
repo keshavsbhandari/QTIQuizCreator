@@ -9,13 +9,18 @@ import katex from 'katex';
 import { createAnswerEditor, type AnswerEditor } from '../editor/answer-editor';
 import { splitMath } from '../math';
 import { hydrateWidgets, HYDRATE_CSS, HIDDEN_ATTR, type Hydrated } from '../widgets/hydrate';
+import { isTakePage, startLook, type LookChoice, type LookStore, type LookTheme } from './look';
 import { NOTICE_CLASS, NOTICE_END, NOTICE_HEAD } from '../widgets/notice';
 
 export const PLAIN_EDITOR_KEY = 'qqc:canvas-plain-editor';
+/** The teacher's choice of Canvas's own editor for question text, kept on this browser. */
+export const PLAIN_QUESTION_EDITOR_KEY = 'qqc:canvas-plain-question-editor';
 const BRIDGE = 'qqc-bridge';
 
 export interface CanvasOptions {
   sandboxUrl: string;
+  /** Where the student's choice of look is kept; kept for this page only without one. */
+  lookStore?: LookStore;
 }
 
 const PAGE_CSS = `
@@ -24,6 +29,7 @@ ${HYDRATE_CSS}
 .qqc-copy { position: absolute; top: 6px; right: 6px; font: 600 11px/1 system-ui, sans-serif; padding: 5px 9px; border-radius: 7px;
   border: 1px solid rgba(120,120,140,.35); background: rgba(255,255,255,.92); color: #333; cursor: pointer; opacity: 0; transition: opacity .15s; }
 .qqc-copy-wrap:hover .qqc-copy, .qqc-copy:focus-visible { opacity: 1; }
+:is(.qqc-math, .qqc-math-display) math { font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", math; }
 .qqc-math-display { display: block; text-align: center; margin: 8px 0; overflow-x: auto; }
 .qqc-editor-host { display: block; margin: 8px 0 4px; }
 .qqc-switch { all: unset; cursor: pointer; font: 500 12px system-ui, sans-serif; color: #5b4bdb; margin: 2px 0 8px; display: inline-block; }
@@ -127,23 +133,37 @@ function getCanvasEditor(id: string): Promise<string | null> {
   });
 }
 
-/** The essay boxes of a Classic Quiz being taken (or previewed). */
+/**
+ * The essay boxes of a Classic Quiz being taken (or previewed): the one named question_<id>. Each
+ * question also holds hidden, disabled copies of its text (name="question_text"), which are not answers.
+ */
 function essayBoxes(root: ParentNode): HTMLTextAreaElement[] {
-  return Array.from(root.querySelectorAll<HTMLTextAreaElement>('.essay_question textarea.question_input, .question.essay_question textarea[name^="question_"]'));
+  return Array.from(root.querySelectorAll<HTMLTextAreaElement>('.question.essay_question textarea'))
+    .filter(t => !t.disabled && /^question_\d+$/.test(t.name));
 }
 
 const editors = new Map<HTMLTextAreaElement, AnswerEditor>();
 
-function enhanceEssay(textarea: HTMLTextAreaElement, widgets: Hydrated[]) {
+/** Code's bright or dark on what the extension draws; as each draws it without one. */
+function setCode(host: HTMLElement, code: LookTheme | null) {
+  if (code) host.dataset.code = code;
+  else delete host.dataset.code;
+}
+
+function enhanceEssay(textarea: HTMLTextAreaElement, widgets: Hydrated[], theme: () => LookTheme, code: () => LookTheme | null) {
   if (textarea.dataset.qqcEssay !== undefined) return;
   textarea.dataset.qqcEssay = '';
   const question = textarea.closest('.question') ?? textarea.parentElement!;
   // Canvas's editor: its whole box (toolbar, frame, status bar), or the bare field where it has none.
-  const canvasBox = (textarea.closest('.ic-RichContentEditor, .rce-wrapper, .tox-tinymce') as HTMLElement | null)
+  // On a quiz, Canvas draws its editor with React into .question_input_mount: ours goes before that, not in it.
+  const mount = textarea.closest<HTMLElement>('.question_input_mount');
+  const canvasBox = mount
+    ?? (textarea.closest('.ic-RichContentEditor, .rce-wrapper, .tox-tinymce') as HTMLElement | null)
     ?? (textarea.parentElement?.querySelector('.tox-tinymce')?.parentElement as HTMLElement | null)
     ?? textarea;
   const host = document.createElement('div');
   host.className = 'qqc-editor-host';
+  setCode(host, code());
   const switcher = document.createElement('button');
   switcher.type = 'button';
   switcher.className = 'qqc-switch';
@@ -173,8 +193,11 @@ function enhanceEssay(textarea: HTMLTextAreaElement, widgets: Hydrated[]) {
   };
 
   void (async () => {
-    const start = (await getCanvasEditor(textarea.id)) ?? textarea.value;
+    // Canvas's editor may not be ready yet; the saved answer is also on the mount Canvas draws it into.
+    const start = (await getCanvasEditor(textarea.id)) || textarea.value || mount?.dataset.defaultContent || '';
+    // Read now, not when the box was found: the student's light or dark may have come in meanwhile.
     const editor = createAnswerEditor(host, {
+      theme: theme(),
       content: start,
       label: 'Your answer',
       minHeight: 200,
@@ -208,7 +231,100 @@ function enhanceEssay(textarea: HTMLTextAreaElement, widgets: Hydrated[]) {
       if (toOurs) {
         // Whatever was written in Canvas's editor meanwhile comes along.
         const now = (await getCanvasEditor(textarea.id)) ?? textarea.value;
-        if (now.trim() && now !== editor.canvasHtml()) editor.tiptap.commands.setContent(now);
+        if (now.trim() && now !== editor.canvasHtml()) editor.setCanvasHtml(now);
+      }
+      showOurs(toOurs);
+    });
+  })();
+}
+
+// ---- question text, where a teacher edits a quiz ----
+
+/**
+ * The question text box of each question being edited: Canvas's editor holds its equations as LaTeX
+ * text and its code as colored HTML. Not the hidden form Canvas copies for each new question.
+ */
+function questionTextBoxes(root: ParentNode): HTMLTextAreaElement[] {
+  return Array.from(root.querySelectorAll<HTMLTextAreaElement>('form.question_form textarea.question_content'))
+    .filter(t => !t.closest('#question_form_template, .question_form_template'));
+}
+
+/**
+ * Puts the answer editor over a question's text, as you would see it: equations drawn, code colored,
+ * tables and lists as they are. It writes back to Canvas's editor as you type, so Canvas's own
+ * "Update Question" saves it; equations go back as LaTeX text, as the export writes them.
+ */
+function enhanceQuestionText(textarea: HTMLTextAreaElement) {
+  if (textarea.dataset.qqcQuestion !== undefined) return;
+  textarea.dataset.qqcQuestion = '';
+  const form = textarea.closest('form');
+  // Canvas draws its editor with React into .question_content_mount: ours goes before that, not in it.
+  const canvasBox = textarea.closest<HTMLElement>('.question_content_mount')
+    ?? textarea.closest<HTMLElement>('.rce-wrapper, .ic-RichContentEditor')
+    ?? textarea;
+  const host = document.createElement('div');
+  host.className = 'qqc-editor-host qqc-question-host';
+  const switcher = document.createElement('button');
+  switcher.type = 'button';
+  switcher.className = 'qqc-switch';
+  canvasBox.before(host, switcher);
+
+  const plain = () => localStorage.getItem(PLAIN_QUESTION_EDITOR_KEY) === '1';
+  const showOurs = (ours: boolean) => {
+    host.toggleAttribute(HIDDEN_ATTR, !ours);
+    canvasBox.toggleAttribute(HIDDEN_ATTR, ours);
+    switcher.textContent = ours ? 'Edit the HTML in Canvas’s editor instead' : 'Edit as students see it';
+  };
+
+  let timer: number | undefined;
+  let pending = false;
+  let editor: AnswerEditor | undefined;
+  const write = () => {
+    clearTimeout(timer);
+    pending = false;
+    if (!editor || host.hasAttribute(HIDDEN_ATTR)) return;
+    const html = editor.canvasHtml();
+    textarea.value = html;
+    setCanvasEditor(textarea.id, html);
+    editor.setStatus('In Canvas’s editor');
+  };
+  const sync = (ed: AnswerEditor) => {
+    clearTimeout(timer);
+    ed.setStatus('Writing to Canvas…', 'busy');
+    pending = true;
+    timer = window.setTimeout(write, 300);
+  };
+  // "Update Question" pressed straight after typing: Canvas reads its editor there and then, so the
+  // question is held a moment while what was typed reaches Canvas's editor, then sent on.
+  document.addEventListener('submit', e => {
+    if (!form || e.target !== form || !form.isConnected || !pending) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    write();
+    const by = (e as SubmitEvent).submitter;
+    setTimeout(() => form.requestSubmit(by && form.contains(by) ? by as HTMLButtonElement : undefined), 60);
+  }, true);
+
+  void (async () => {
+    const start = (await getCanvasEditor(textarea.id)) || textarea.value || '';
+    editor = createAnswerEditor(host, {
+      content: start,
+      label: 'Question text',
+      placeholder: 'Write the question…  (type / for headings, lists, code, equations and tables)',
+      minHeight: 160,
+      mathAsText: true,
+      onChange: sync,
+    });
+    showOurs(!plain());
+    switcher.addEventListener('click', async () => {
+      const toOurs = host.hasAttribute(HIDDEN_ATTR);
+      localStorage.setItem(PLAIN_QUESTION_EDITOR_KEY, toOurs ? '0' : '1');
+      if (toOurs) {
+        // Whatever was changed in Canvas's editor meanwhile comes along.
+        const now = (await getCanvasEditor(textarea.id)) ?? textarea.value;
+        if (now !== editor!.canvasHtml()) editor!.setCanvasHtml(now);
+      } else {
+        write();
       }
       showOurs(toOurs);
     });
@@ -252,17 +368,41 @@ export function markNotices(root: ParentNode) {
 export function enhanceCanvas(options: CanvasOptions) {
   addPageStyle();
   let widgets: Hydrated[] = [];
+  // Where a quiz is taken: the look (question cards, the rail, the dock), whose light or dark the
+  // interactive parts and the answer editor follow.
+  let theme: LookTheme = 'light';
+  let code: LookTheme | null = null;
+  let kept: LookChoice = { off: false, theme: 'light', code: 'dark' };
+  const look = isTakePage(document)
+    ? startLook(document, {
+      store: options.lookStore ?? { load: async () => kept, save: change => (kept = { ...kept, ...change }) },
+      onTheme: now => {
+        theme = now;
+        widgets.forEach(w => w.handle.setTheme(now));
+        editors.forEach(e => e.setTheme(now));
+      },
+      onCode: now => {
+        code = now;
+        widgets.forEach(w => setCode(w.host, now));
+        document.querySelectorAll<HTMLElement>('.qqc-editor-host').forEach(h => setCode(h, now));
+      },
+    })
+    : null;
   // Where Canvas loads MathJax, equations are its to draw; elsewhere (a school that turned it off,
   // New Quizzes' frames) they are drawn here, after a moment, so MathJax always goes first.
   let mathTurn = false;
   const mathJaxHere = () => !!document.querySelector('script[src*="mathjax" i], .MathJax, mjx-container');
   const run = () => {
     widgets = widgets.filter(w => w.host.isConnected);
-    widgets.push(...hydrateWidgets(document, { sandboxUrl: options.sandboxUrl }));
+    const drawn = hydrateWidgets(document, { sandboxUrl: options.sandboxUrl, theme });
+    drawn.forEach(w => setCode(w.host, code));
+    widgets.push(...drawn);
     markNotices(document);
     addCopyButtons(document);
     if (mathTurn && !mathJaxHere()) drawLeftoverMath(document);
-    essayBoxes(document).forEach(t => enhanceEssay(t, widgets));
+    essayBoxes(document).forEach(t => enhanceEssay(t, widgets, () => theme, () => code));
+    questionTextBoxes(document).forEach(enhanceQuestionText);
+    look?.refresh();
   };
   run();
   setTimeout(() => {
@@ -273,7 +413,7 @@ export function enhanceCanvas(options: CanvasOptions) {
   new MutationObserver(records => {
     if (queued) return;
     // Our own drawing changes the page too; only what Canvas adds is looked at again.
-    if (records.every(r => (r.target as Element).closest?.('qqc-interactive, .qqc-editor-host, .qqc-ready, [data-qqc-hidden]'))) return;
+    if (records.every(r => (r.target as Element).closest?.('qqc-interactive, .qqc-editor-host, .qqc-ready, [data-qqc-hidden], .qqc-rail, .qqc-dock, .qqc-panel'))) return;
     queued = true;
     setTimeout(() => {
       queued = false;

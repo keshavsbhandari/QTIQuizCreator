@@ -16,10 +16,11 @@ import type { EditorView } from '@tiptap/pm/view';
 import StarterKit from '@tiptap/starter-kit';
 import { LANGUAGES } from '../highlight';
 import { escapeHtml } from '../html';
-import { equationImageMath } from '../math';
+import { equationImageMath, latexMath } from '../math';
 import { CodeHighlight } from './code-highlight';
 import { EDITOR_CSS } from './editor-css';
 import { drawTex, MathBlock, MathInline, setMathBox } from './math-nodes';
+import { KeepBlock, KeepInline, latexTextToNodes, restoreKept } from './keep-nodes';
 
 export interface AnswerEditorOptions {
   /** HTML to start from: a saved answer, as Canvas or this editor wrote it. */
@@ -32,11 +33,18 @@ export interface AnswerEditorOptions {
   onChange?: (editor: AnswerEditor) => void;
   /** Tools of the host's own, at the end of the strip (e.g. "Put the explorer's values in"). */
   extraTools?: { label: string; text: string; run: (editor: AnswerEditor) => void }[];
+  /**
+   * Equations written for Canvas as LaTeX text (\( … \), $$ … $$), which Canvas's MathJax draws, as the
+   * export writes them; otherwise as Canvas's equation images.
+   */
+  mathAsText?: boolean;
 }
 
 export interface AnswerEditor {
-  /** The answer as HTML Canvas keeps: inline styles, equations as Canvas equation images. */
+  /** The answer as HTML Canvas keeps: inline styles, equations as Canvas equation images (or LaTeX text). */
   canvasHtml(): string;
+  /** Puts HTML from Canvas in, in place of what is there. */
+  setCanvasHtml(html: string): void;
   html(): string;
   text(): string;
   isEmpty(): boolean;
@@ -181,15 +189,17 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, 
 const CANVAS_PRE = "background:#f6f8fa;color:#24292f;border:1px solid #d0d7de;border-radius:8px;padding:10px 12px;font-family:Consolas,Menlo,Monaco,'Courier New',monospace;font-size:13px;line-height:1.5;white-space:pre;overflow-x:auto;";
 const CANVAS_CELL = 'border:1px solid #c7c7cf;padding:5px 10px;vertical-align:top;';
 
-/** The editor's HTML as Canvas keeps it. */
-export function toCanvasHtml(html: string): string {
+/** The editor's HTML as Canvas keeps it. Parts kept as they came go back exactly so. */
+export function toCanvasHtml(html: string, mathAsText = false): string {
   const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
   const body = doc.body;
   body.querySelectorAll('span[data-type="math-inline"]').forEach(el => {
-    el.outerHTML = equationImageMath(el.getAttribute('data-latex') ?? '', false);
+    const tex = el.getAttribute('data-latex') ?? '';
+    el.outerHTML = mathAsText ? latexMath(tex, false) : equationImageMath(tex, false);
   });
   body.querySelectorAll('div[data-type="math-block"]').forEach(el => {
-    el.outerHTML = `<p style="text-align:center;">${equationImageMath(el.getAttribute('data-latex') ?? '', false)}</p>`;
+    const tex = el.getAttribute('data-latex') ?? '';
+    el.outerHTML = mathAsText ? `<p>${latexMath(tex, true)}</p>` : `<p style="text-align:center;">${equationImageMath(tex, false)}</p>`;
   });
   body.querySelectorAll('pre').forEach(pre => {
     pre.setAttribute('style', CANVAS_PRE);
@@ -224,6 +234,7 @@ export function toCanvasHtml(html: string): string {
     a.setAttribute('rel', 'noopener noreferrer');
   });
   body.querySelectorAll('p:empty').forEach(p => p.remove());
+  restoreKept(body);
   return body.innerHTML;
 }
 
@@ -251,7 +262,7 @@ export function createAnswerEditor(host: HTMLElement, options: AnswerEditorOptio
   const editor = new Editor({
     element: mount,
     injectCSS: false,
-    content: options.content || '',
+    content: latexTextToNodes(options.content || ''),
     extensions: [
       StarterKit.configure({
         codeBlock: false,
@@ -266,6 +277,8 @@ export function createAnswerEditor(host: HTMLElement, options: AnswerEditorOptio
       CharacterCount,
       MathInline,
       MathBlock,
+      KeepBlock,
+      KeepInline,
     ] as AnyExtension[],
     editorProps: {
       attributes: { 'aria-label': options.label ?? 'Your answer', 'aria-multiline': 'true', role: 'textbox', spellcheck: 'true' },
@@ -611,7 +624,8 @@ export function createAnswerEditor(host: HTMLElement, options: AnswerEditorOptio
   }
 
   api = {
-    canvasHtml: () => (editor.isEmpty ? '' : toCanvasHtml(editor.getHTML())),
+    canvasHtml: () => (editor.isEmpty ? '' : toCanvasHtml(editor.getHTML(), options.mathAsText)),
+    setCanvasHtml: html => void editor.commands.setContent(latexTextToNodes(html)),
     html: () => editor.getHTML(),
     text: () => editor.getText(),
     isEmpty: () => editor.isEmpty,

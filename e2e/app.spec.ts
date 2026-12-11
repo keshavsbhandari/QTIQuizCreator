@@ -366,7 +366,7 @@ test('colors code inline, follows the chosen theme and line numbers, and exports
 
   const assessment = await zip.file('assessment.xml')!.async('string');
   const manifest = await zip.file('imsmanifest.xml')!.async('string');
-  const meta = await zip.file('assessment_meta.xml')!.async('string');
+  const meta = await zip.file('assessment/assessment_meta.xml')!.async('string');
   expect(zip.file('web_resources/Uploaded Media/q01-loop-trace.png')).not.toBeNull();
   expect(assessment).toContain('<img src="$IMS-CC-FILEBASE$/Uploaded%20Media/q01-loop-trace.png" alt="Trace table of the loop"');
   expect(manifest).toContain('<file href="web_resources/Uploaded Media/q01-loop-trace.png"/>');

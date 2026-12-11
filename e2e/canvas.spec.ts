@@ -6,57 +6,173 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { INTERACTIVE_TEMPLATES, widgetFallbackHtml } from '../src/lib/widgets/spec';
 import { studentNoticeHtml } from '../src/lib/widgets/notice';
+import { isCanvasPage, shouldRunHere } from '../src/lib/canvas/hosts';
 import type { Quiz } from '../src/lib/types';
 
 const EXT = join(dirname(fileURLToPath(import.meta.url)), '..', '.output', 'chrome-mv3');
 const URL_TAKE = 'https://school.instructure.com/courses/1/quizzes/2/take';
 
-const question = (id: number, kind: 'multiple_choice_question' | 'essay_question', html: string, input: string) => `
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+// A question as Canvas draws it on the take page (read from a real Classic Quiz): its name, points and flag,
+// hidden, disabled copies of its text, then the text, then the answers.
+const question = (id: number, kind: string, html: string, answers: string) => `
 <div class="quiz_sortable question_holder" id="question_${id}_holder">
   <div class="display_question question ${kind}" id="question_${id}">
-    <div class="header"><span class="name question_name">Question ${id}</span></div>
-    <div class="text"><div class="question_text user_content enhanced">${html}</div>
-      <div class="answers">${input}</div>
+    <a class="flag_question" role="checkbox" tabindex="0" aria-checked="false"><span class="screenreader-only">Flag question: Question ${id}</span></a>
+    <div class="header"><span class="name question_name" role="heading" aria-level="2">Question ${id}</span>
+      <span class="question_points_holder"><span class="points question_points">1</span> pts</span></div>
+    <div class="text">
+      <div class="original_question_text" style="display: none;">
+        <textarea disabled="" style="display: none;" name="text_after_answers" class="textarea_text_after_answers"></textarea>
+        <textarea disabled="" style="display: none;" name="question_text" class="textarea_question_text">${esc(html)}</textarea>
+      </div>
+      <div id="question_${id}_question_text" class="question_text user_content enhanced">${html}</div>
+      <div class="answers">${answers}</div>
+      <div class="after_answers"></div>
     </div>
   </div>
 </div>`;
 
-function takePage(): string {
+// An essay's answer box: Canvas sends only an empty mount with the saved answer on it; React then draws
+// its editor (TinyMCE 5) and the textarea inside (see the script in takePage).
+// A multiple-choice answer, as Canvas draws each choice.
+const choice = (id: number, value: string, label: string) => `<div class="answer"><label class="answer_row user_content enhanced">
+  <span class="answer_input"><input type="radio" class="question_input" name="question_${id}" value="${value}" id="question_${id}_answer_${value}"></span>
+  <div class="answer_label" id="question_${id}_answer_${value}_label">${label}</div></label></div>`;
+const choices = (id: number, ...labels: string[]) =>
+  `<fieldset><legend class="screenreader-only">Group of answer choices</legend>${labels.map((l, i) => choice(id, String(i), l)).join('')}</fieldset>`;
+
+const essay = (id: number, saved = '') => `<div class="form-control textarea-question-holder">
+  <div class="question_input_mount" data-textarea-name="question_${id}" data-default-content="${esc(saved)}"></div></div>`;
+
+// Code blocks as the exporter writes them, colours inline: one in a dark theme, one in a bright theme with
+// line numbers (a table of numbers and code in a box).
+const DARK_CODE = '<pre style="font-family:Consolas,monospace;margin:0 0 12px;padding:12px 14px;background:#1e1e2e;color:#cdd6f4;border-radius:8px;">print("dark")\nprint(1)</pre>';
+const BRIGHT_CODE = '<div style="background:#ffffff;color:#24292f;border-radius:8px;overflow-x:auto;margin:0;">' +
+  '<table style="border-collapse:collapse;border:none;margin:0;width:100%;background:transparent;"><tbody><tr>' +
+  '<td style="padding:0;border:none;width:1%;"><pre style="margin:0;padding:12px 10px 12px 14px;background:transparent;color:#8c959f;">1\n2</pre></td>' +
+  '<td style="padding:0;border:none;"><pre style="margin:0;padding:12px 14px;background:transparent;color:#24292f;">a = "bright"\nprint(a)</pre></td>' +
+  '</tr></tbody></table></div>';
+
+function takePage(saved = '<p>Saved earlier</p>', preview = false): string {
   const explorer = question(1, 'multiple_choice_question',
     `<p>Use the launcher. Which angle gives the longest range?</p>${widgetFallbackHtml(INTERACTIVE_TEMPLATES.explorer)}`,
-    '<label><input type="radio" name="question_1" value="a"> 30°</label><label><input type="radio" name="question_1" value="b"> 45°</label>');
+    choices(1, '30°', '45°'));
   const code = question(2, 'essay_question',
-    `<p>Run the code. What does it print, and why?</p>${widgetFallbackHtml(INTERACTIVE_TEMPLATES.code)}`,
-    `<div class="ic-RichContentEditor"><div class="tox-tinymce">[Canvas editor]</div><textarea class="question_input" name="question_2" id="question_2_essay">&lt;p&gt;Saved earlier&lt;/p&gt;</textarea></div>`);
+    `<p>Run the code. What does it print, and why?</p>${DARK_CODE}${BRIGHT_CODE}${widgetFallbackHtml(INTERACTIVE_TEMPLATES.code)}`, essay(2, saved));
   // Canvas took the wrapper's class and box off here: only our lines are left among the question's.
   const page = question(3, 'essay_question',
-    `<p>Play with the mixer.</p>${widgetFallbackHtml(INTERACTIVE_TEMPLATES.html).replace(/<div class="qqc-widget"[^>]*>/, '').replace(/<\/div>$/, '')}`,
-    `<div class="ic-RichContentEditor"><textarea class="question_input" name="question_3" id="question_3_essay"></textarea></div>`);
-  const math = question(4, 'multiple_choice_question', '<p>What is \\(x^2\\) at x = 3?</p><pre>line one\nline two</pre>', '');
+    `<p>Play with the mixer.</p>${widgetFallbackHtml(INTERACTIVE_TEMPLATES.html).replace(/<div class="qqc-widget"[^>]*>/, '').replace(/<\/div>$/, '')}`, essay(3));
+  // Text between questions: Canvas names it "Spacer" and hides its header.
+  const spacer = `<div class="quiz_sortable question_holder" id="question_9_holder"><div class="display_question question text_only_question" id="question_9">
+<div class="header" style="display: none;"><span class="name question_name">Spacer</span></div>
+<div class="text"><div class="question_text user_content enhanced"><p>Part B</p></div><div class="answers"></div></div></div></div>`;
+  const math = question(4, 'multiple_choice_question', '<p>What is \\(x^2\\) at x = 3?</p><pre>line one\nline two</pre>', choices(4, '6', '9'));
   const quiz: Quiz = { title: 'Launch', description: '', questions: [{ question: 'Q', options: [], answer: '', interactive: INTERACTIVE_TEMPLATES.explorer }] };
   const notice = studentNoticeHtml(quiz);
-  // The quiz's description, as Canvas shows it above the questions; the second time with the box taken off.
-  const instructions = `<div id="quiz-instructions" class="user_content">${notice}<p>Week 4 check.</p></div>
+  // The quiz's description, as Canvas shows it above the questions (Canvas keeps the box and its styles);
+  // the second time with the box taken off, in case a Canvas cleans it more strictly.
+  const instructions = `<header class="quiz-header"><div id="quiz-instructions" class="user_content enhanced">${notice}<p>Week 4 check.</p></div></header>
 <div id="stripped-instructions" class="user_content"><p>Read this first.</p>${notice.replace(/^<div[^>]*>/, '').replace(/<\/div>$/, '')}<p>Good luck.</p></div>`;
-  return `<!doctype html><html><head><title>Quiz</title></head><body class="ic-app">
-<div id="application">${instructions}<form id="submit_quiz_form">${explorer}${code}${page}${math}</form></div>
+  // Canvas's own rules for text read aloud only, and for the flag (an icon, 20px, left of the question).
+  return `<!doctype html><html><head><title>Quiz</title><style>.screenreader-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.display_question { position: relative; } .flag_question { position: absolute; left: -30px; top: 0; display: block; width: 20px; height: 20px; }</style></head><body class="ic-app">
+<div id="application" class="ic-app"><header id="header" class="ic-app-header" style="position: fixed; left: 0; top: 0; bottom: 0; width: 84px;"></header>
+<div id="wrapper" class="ic-Layout-wrapper" style="margin-left: 84px;"><div id="not_right_side" style="display: flex;"><div id="content" class="ic-Layout-contentMain" style="flex: 1; padding: 24px 48px;">${instructions}
+<form id="submit_quiz_form" class="all_questions"><div id="questions" class="assessing">${explorer}${code}${page}${spacer}${math}</div>
+<div class="form-actions"><span id="last_saved_indicator"></span><button type="button" id="submit_quiz_button" class="btn submit_button quiz_submit">Submit Quiz</button></div></form></div>
+${sideCard([1, 2, 3, 4, 9], preview)}</div></div></div>
 <script>
-  // Canvas's editor, as far as the bridge uses it.
+  // Canvas marks a question answered when its answer box changes.
+  document.addEventListener('change', e => e.target.closest?.('.question')?.classList.add('answered'));
+  // and flagged (class "marked") when its flag is pressed.
+  document.addEventListener('click', e => {
+    const flag = e.target.closest?.('.flag_question');
+    if (!flag) return;
+    const on = flag.closest('.question').classList.toggle('marked');
+    flag.setAttribute('aria-checked', String(on));
+  });
+  // React draws Canvas's editor into each mount a moment after the page loads, and TinyMCE is ready a
+  // moment after that: until then tinymce.get() finds nothing and the textarea is empty.
   window.tinyContent = {};
   window.changes = 0;
-  window.tinymce = { get(id) {
-    if (!document.getElementById(id)) return null;
+  window.tinyReady = false;
+  setTimeout(() => {
+    document.querySelectorAll('.question_input_mount').forEach((mount, n) => {
+      mount.innerHTML = '<style>.rce-wrapper textarea { width: 100%; }</style><div class="canvas-rce__skins--root rce-wrapper"><div>' +
+        '<div class="tox tox-tinymce">[Canvas editor]</div>' +
+        '<textarea class="question_input" name="' + mount.dataset.textareaName + '" id="question_input_' + n + '" data-rich_text="true" style="display: none;"></textarea></div></div>';
+    });
+    setTimeout(() => { window.tinyReady = true; }, 300);
+  }, 200);
+  // Canvas's editor, as far as the bridge uses it.
+  window.tinymce = { majorVersion: '5', get(id) {
+    const textarea = document.getElementById(id);
+    if (!window.tinyReady || !textarea) return null;
     return {
-      getContent: () => window.tinyContent[id] ?? document.getElementById(id).value,
+      getContent: () => window.tinyContent[id] ?? textarea.closest('.question_input_mount').dataset.defaultContent,
       setContent: html => { window.tinyContent[id] = html; },
-      save() { document.getElementById(id).value = window.tinyContent[id]; },
+      save() { textarea.value = window.tinyContent[id]; },
       fire(name) { if (name === 'change') window.changes++; },
     };
   } };
 </script></body></html>`;
 }
 
+// Canvas's side card on the take page: its list of the questions, and its clock, counting each second.
+const sideCard = (ids: number[], preview = false) => `<div id="right-side-wrapper" style="width: 280px;"><aside id="right-side"><div>
+${preview ? '<a id="preview_mode_link" href="/courses/1/quizzes/2/edit" class="btn button-sidebar-wide">Keep Editing This Quiz</a><br>' : ''}<h3>Questions</h3>
+<ul id="question_list">${ids.map(id => `<li id="list_question_${id}" class="list_question"><a class="jump_to_question_link" href="#question_${id}">Question ${id}</a></li>`).join('')}</ul>
+<div id="quiz-time-elapsed"><span class="time_header">Time Elapsed:</span><div class="time_running">1 Hour, 4 Minutes, 9 Seconds</div></div></div></aside></div>
+<script>{ let s = 3849; setInterval(() => { s++; const t = document.querySelector('.time_running'); if (t) t.textContent = Math.floor(s / 3600) + ' Hour, ' + Math.floor(s % 3600 / 60) + ' Minutes, ' + s % 60 + ' Seconds'; }, 1000); }</script>`;
+
+// A quiz that shows one question at a time (read from Canvas's source, take_quiz.html.erb and its partials):
+// one card on the page, Previous and Next under it, and Canvas's list of every question beside it, with
+// links to their pages; with "Lock questions after answering", no links and no flag.
+const URL_ONE = 'https://school.instructure.com/courses/1/quizzes/3/take/questions/';
+function onePage(current: number, locked = false): string {
+  const ids = [11, 12, 13];
+  const marks: Record<number, string> = { 11: ' answered', 13: ' marked' };
+  const items = ids.map((id, i) => {
+    const classes = `list_question${marks[id] ?? ''}${id <= current ? ' seen' : ''}${id === current ? ' current_question' : ''}`;
+    const inner = `<i class="placeholder icon-question"><span class="screenreader-only icon-text">Haven't Answered Yet</span></i>Question ${i + 1}
+      <span class="screenreader-only marked-status"></span>`;
+    return `<li id="list_question_${id}" class="${classes}">${locked ? `<span>${inner}</span>` : `<a href="${URL_ONE}${id}" class="no-warning">${inner}</a>`}</li>`;
+  }).join('');
+  let card = question(current, 'matching_question', `<p>Match each word to its meaning. (Question ${current - 10})</p>`,
+    `<fieldset><div class="answer"><div class="pull-left" style="width: 40%; margin-top: 10px;"><label for="m1">mean</label></div>
+<div class="pull-left" style="width: 40%; margin-top: 10px;"><select id="m1" class="question_input"><option value="">[ Choose ]</option><option>average</option></select></div><div class="clear"></div></div></fieldset>`)
+    .replace(`>Question ${current}<`, `>Question ${current - 10}<`);
+  if (locked) card = card.replace(/<a class="flag_question"[\s\S]*?<\/a>/, '');
+  const prev = current > 11 && !locked
+    ? `<button type="button" class="Button submit_button previous-question" aria-label="Previous Question">Previous</button>` : '';
+  const next = current < 13
+    ? `<input type="hidden" name="last_question_id" value="${current}"><button type="button" class="Button submit_button  next-question btn-secondary" aria-label="Next Question">Next</button>` : '';
+  return `<!doctype html><html><head><title>Quiz</title><style>.screenreader-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.display_question { position: relative; } .flag_question { position: absolute; left: -30px; top: 0; display: block; width: 20px; height: 20px; }
+#not_right_side { display: flex; } #content { flex: 1; } #right-side-wrapper { width: 260px; }</style></head><body class="ic-app">
+<div id="application" class="ic-app"><header id="header" class="ic-app-header" style="position: fixed; left: 0; top: 0; bottom: 0; width: 84px;"></header>
+<div id="wrapper" class="ic-Layout-wrapper" style="margin-left: 84px;"><div id="not_right_side"><div id="content" class="ic-Layout-contentMain" style="padding: 24px 48px;">
+<header class="quiz-header"><h1>Week 5</h1></header>
+<form id="submit_quiz_form" class="one_question_at_a_time${locked ? ' cant_go_back' : ''}${current === 13 ? ' last_page' : ''}"><div id="questions" class="assessing">${card}
+<div class="button-container clearfix">${prev}${next}</div></div>
+<div class="form-actions"><span id="last_saved_indicator"></span><button type="button" id="submit_quiz_button" class="btn submit_button quiz_submit">Submit Quiz</button></div></form></div>
+<div id="right-side-wrapper"><aside id="right-side"><div><h3>Questions</h3><ul id="question_list"${locked ? ' class="read_only"' : ''}>${items}</ul></div></aside></div></div></div></div>
+<script>
+  // Canvas's own script: a flag marks the question and its line in the list.
+  document.addEventListener('click', e => {
+    const flag = e.target.closest?.('.flag_question');
+    if (!flag) return;
+    const question = flag.closest('.question');
+    const on = question.classList.toggle('marked');
+    document.getElementById('list_' + question.id).classList.toggle('marked', on);
+  });
+</script></body></html>`;
+}
+
 let context: BrowserContext;
+let extId: string;
 
 test.beforeAll(async () => {
   context = await chromium.launchPersistentContext('', {
@@ -69,6 +185,7 @@ test.beforeAll(async () => {
   });
   let [worker] = context.serviceWorkers();
   worker ??= await context.waitForEvent('serviceworker');
+  extId = worker.url().split('/')[2]!;
   await context.route('https://school.instructure.com/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: takePage() }));
   for (const p of context.pages()) if (p.url().includes('options.html')) await p.close();
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: 'https://school.instructure.com' });
@@ -122,6 +239,72 @@ test('the notice asking students to turn on the extension becomes a "ready" line
   await page.close();
 });
 
+test('the notice also becomes a "ready" line on the quiz\'s own page, before Take the Quiz', async () => {
+  const quiz: Quiz = { title: 'Launch', description: '', questions: [{ question: 'Q', options: [], answer: '' }] };
+  // As a real Canvas shows the quiz's description there (a teacher sees teacher-version, a student student-version).
+  const show = `<!doctype html><html><head><title>Quiz</title></head><body class="ic-app"><div id="content" class="ic-Layout-contentMain"><div id="quiz_show">
+<header class="quiz-header"><h1 id="quiz_title">Launch</h1><div class="description user_content student-version enhanced">${studentNoticeHtml(quiz)}<p>Week 4 check.</p></div></header>
+<a href="/courses/1/quizzes/2/take" class="btn btn-primary" id="take_quiz_link">Take the Quiz</a></div></div></body></html>`;
+  await context.route('https://school.instructure.com/courses/1/quizzes/2', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: show }));
+  const page = await context.newPage();
+  await page.goto('https://school.instructure.com/courses/1/quizzes/2');
+  const description = page.locator('.quiz-header .description');
+  await expect(description.locator('.qqc-ready')).toContainText('QTIQuiz Creator is on');
+  await expect(description.locator('.qqc-notice')).toBeHidden();
+  await expect(description.getByText('Week 4 check.')).toBeVisible();
+  // The look is for the page where the quiz is taken only.
+  await expect(page.locator('.qqc-dock, .qqc-rail')).toHaveCount(0);
+  await expect(page.locator('html')).not.toHaveAttribute('data-qqc-look', /.*/);
+  await page.close();
+});
+
+test('allowed on every .edu, it runs only on Canvas pages there, and leaves other school sites alone', async () => {
+  const html = (body: string) => `<!doctype html><html><head><title>Page</title></head><body>${body}</body></html>`;
+  const pages: Record<string, string> = {
+    // As canvas.txstate.edu draws a page: #application with Canvas's layout, and its settings in ENV.
+    'https://canvas.school.edu/courses/1/quizzes/2': html('<div id="application"><header class="ic-app-header"></header><div id="content" class="ic-Layout-contentMain">Quiz</div></div><script>ENV = {"ASSET_HOST":"https://example.cloudfront.net","DOMAIN_ROOT_ACCOUNT_ID":"30000000000410"};</script>'),
+    // A Canvas page without the layout (such as a submission shown inside SpeedGrader): ENV is still there.
+    'https://canvas.school.edu/courses/1/quizzes/2/history?headless=1': html('<div id="questions">Quiz</div><script>ENV = {"DOMAIN_ROOT_ACCOUNT_ID":"1","current_user_id":"2"};</script>'),
+    // Other school sites: an id that happens to match, a script that sets its own ENV.
+    'https://www.school.edu/admissions': html('<div id="application">Apply now</div><script>ENV = {"theme":"dark"};</script>'),
+    'https://library.school.edu/': html('<main>Library</main>'),
+  };
+  for (const [url, body] of Object.entries(pages)) {
+    await context.route(url, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body }));
+  }
+  const page = await context.newPage();
+  const check = () => page.evaluate(`(() => { const isCanvasPage = ${isCanvasPage}; return (${shouldRunHere})(document); })()`);
+  const seen: Record<string, unknown> = {};
+  for (const url of Object.keys(pages)) {
+    await page.goto(url);
+    seen[url] = await check();
+  }
+  expect(seen).toEqual({
+    'https://canvas.school.edu/courses/1/quizzes/2': true,
+    'https://canvas.school.edu/courses/1/quizzes/2/history?headless=1': true,
+    'https://www.school.edu/admissions': false,
+    'https://library.school.edu/': false,
+  });
+  // On instructure.com it always runs: Canvas's own, and New Quizzes' frames.
+  await page.goto(URL_TAKE);
+  expect(await check()).toBe(true);
+  await page.close();
+});
+
+test('one click turns it on for every school Canvas on .edu: in the toolbar popup and the Canvas tab', async () => {
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extId}/popup.html`);
+  await expect(popup.getByText('Taking a quiz on your school\'s Canvas?')).toBeVisible();
+  await expect(popup.getByRole('button', { name: 'Turn on for school Canvas (.edu)' })).toBeVisible();
+  await popup.close();
+  const app = await context.newPage();
+  await app.goto(`chrome-extension://${extId}/options.html`);
+  await app.click('.view-tab[data-view="canvas"]');
+  await expect(app.locator('#canvasEdu')).toHaveText('Turn on for every school Canvas on .edu');
+  await expect(app.locator('#canvasEduState')).toHaveText('');
+  await app.close();
+});
+
 test('runs code and custom pages in the sandbox, apart from Canvas', async () => {
   const page = await open();
   const runner = page.locator('#question_2 qqc-interactive');
@@ -149,8 +332,13 @@ test('runs code and custom pages in the sandbox, apart from Canvas', async () =>
 test('writes an essay answer in the answer editor, into Canvas’s own box', async () => {
   const page = await open();
   const host = page.locator('#question_2 .qqc-editor-host');
+  // Canvas's editor was not ready when the box appeared: the saved answer came from the mount.
   await expect(host.locator('.ProseMirror')).toContainText('Saved earlier');
-  await expect(page.locator('#question_2 .ic-RichContentEditor')).toBeHidden();
+  await expect(page.locator('#question_2 .question_input_mount')).toBeHidden();
+  // One editor per answer, none for the hidden copies of the question, and outside React's mount.
+  await expect(page.locator('.qqc-editor-host')).toHaveCount(2);
+  await expect(page.locator('#question_2 .original_question_text .qqc-editor-host')).toHaveCount(0);
+  await expect(page.locator('.question_input_mount .qqc-editor-host')).toHaveCount(0);
   const box = host.locator('.ProseMirror');
   await box.click();
   await page.keyboard.press('End');
@@ -165,15 +353,16 @@ test('writes an essay answer in the answer editor, into Canvas’s own box', asy
   await page.keyboard.press('Enter');
   await page.keyboard.type('print(1)');
   await expect(host.locator('math')).toHaveCount(1);
-  await expect.poll(() => page.locator('#question_2_essay').inputValue()).toContain('equation_image');
-  const html = await page.locator('#question_2_essay').inputValue();
+  await expect.poll(() => page.locator('#question_input_0').inputValue()).toContain('equation_image');
+  const html = await page.locator('#question_input_0').inputValue();
   expect(html).toContain('<h2>Why</h2>');
   expect(html).toContain('data-equation-content="v^2/g"');
   expect(html).toContain('<pre');
   expect(html).toContain('print(1)');
   // Canvas's editor got the same answer, and was told it changed (so Canvas saves it).
-  expect(await page.evaluate(() => (window as unknown as { tinyContent: Record<string, string> }).tinyContent.question_2_essay)).toBe(html);
+  expect(await page.evaluate(() => (window as unknown as { tinyContent: Record<string, string> }).tinyContent.question_input_0)).toBe(html);
   expect(await page.evaluate(() => (window as unknown as { changes: number }).changes)).toBeGreaterThan(0);
+  await expect(page.locator('#question_2')).toHaveClass(/\banswered\b/);
 
   // "+ Values" puts what the code runner shows into the answer.
   await page.locator('#question_2 qqc-interactive').getByRole('button', { name: '▶ Run' }).click();
@@ -182,7 +371,7 @@ test('writes an essay answer in the answer editor, into Canvas’s own box', asy
 
   // Back to Canvas's editor, and back again.
   await page.locator('#question_2 .qqc-switch').click();
-  await expect(page.locator('#question_2 .ic-RichContentEditor')).toBeVisible();
+  await expect(page.locator('#question_2 .question_input_mount')).toBeVisible();
   await expect(host).toBeHidden();
   await page.locator('#question_2 .qqc-switch').click();
   await expect(host).toBeVisible();
@@ -197,12 +386,17 @@ test('reads an answer Canvas saved back into the editor', async () => {
   const page = await context.newPage();
   await context.route(URL_TAKE + '?saved', route => route.fulfill({
     contentType: 'text/html; charset=utf-8',
-    body: takePage().replace('&lt;p&gt;Saved earlier&lt;/p&gt;',
-      '&lt;p&gt;Energy: &lt;img class="equation_image" title="E=mc^2" src="/equation_images/E%253Dmc%255E2?scale=1" alt="LaTeX: E=mc^2" data-equation-content="E=mc^2"&gt;&lt;/p&gt;&lt;ul style="list-style:none;"&gt;&lt;li&gt;&lt;p&gt;☑ checked&lt;/p&gt;&lt;/li&gt;&lt;li&gt;&lt;p&gt;☐ open&lt;/p&gt;&lt;/li&gt;&lt;/ul&gt;'),
+    // As a real Canvas gave back an answer the editor saved: images, centered line and code kept as written.
+    body: takePage('<p>Energy: <img class="equation_image" title="E=mc^2" src="/equation_images/E%253Dmc%255E2?scale=1" alt="LaTeX: E=mc^2" data-equation-content="E=mc^2"> inline.</p>' +
+      '<p style="text-align:center;"><img class="equation_image" title="\\frac{1}{2}" src="/equation_images/%255Cfrac%257B1%257D%257B2%257D?scale=1" alt="LaTeX: \\frac{1}{2}" data-equation-content="\\frac{1}{2}"></p>' +
+      '<pre><code class="language-javascript">let a = 1;\nconsole.log(a);</code></pre>' +
+      '<ul style="list-style:none;"><li><p>☑ checked</p></li><li><p>☐ open</p></li></ul>'),
   }));
   await page.goto(URL_TAKE + '?saved');
   const host = page.locator('#question_2 .qqc-editor-host');
   await expect(host.locator('.math-inline math')).toHaveCount(1);
+  await expect(host.locator('.math-block math')).toHaveCount(1);
+  await expect(host.locator('pre')).toContainText('console.log(a);');
   await expect(host.locator('ul[data-type="taskList"] li')).toHaveCount(2);
   await expect(host.locator('li[data-checked="true"]')).toContainText('checked');
   await page.close();
@@ -233,5 +427,314 @@ test('draws equations Canvas left as text, and adds Copy to code', async () => {
   await page.locator('#question_4 pre').hover();
   await page.locator('#question_4 .qqc-copy').click();
   await expect(page.locator('#question_4 .qqc-copy')).toHaveText('Copied');
+  await page.close();
+});
+
+test('the take page gets the QTIQuiz look: question cards, a rail of the questions, and a dock', async () => {
+  const page = await open();
+  await expect(page.locator('html')).toHaveAttribute('data-qqc-look', '');
+  await expect(page.locator('html')).toHaveAttribute('data-qqc-theme', 'light');
+  // Each question a card.
+  await expect(page.locator('#question_1')).toHaveCSS('border-radius', '14px');
+  // The rail: a tick for each question, which follows Canvas's own marks.
+  const rail = page.locator('nav.qqc-rail');
+  await expect(rail).toBeVisible();
+  const ticks = rail.locator('button');
+  await expect(ticks).toHaveCount(4);
+  await expect(ticks.nth(0)).toHaveAttribute('data-state', 'open');
+  await page.locator('#question_1 .answer', { hasText: '45°' }).click();
+  await expect(page.locator('#question_1')).toHaveClass(/answered/);
+  await expect(ticks.nth(0)).toHaveAttribute('data-state', 'answered');
+  await expect(ticks.nth(0)).toHaveAttribute('aria-label', 'Question 1: answered');
+  // The chosen answer is drawn in the accent.
+  await expect(page.locator('#question_1 .answer', { hasText: '45°' })).toHaveCSS('border-top-color', 'rgb(83, 74, 183)');
+  await page.locator('#question_4 .flag_question').click();
+  await expect(ticks.nth(3)).toHaveAttribute('data-state', 'flagged');
+  // Pointed at, it lists the questions by name; a press goes to one.
+  await rail.hover();
+  await expect(ticks.nth(3).locator('.name')).toHaveText('Question 4');
+  await expect(ticks.nth(3).locator('.state')).toHaveText('Flagged');
+  await ticks.nth(3).click();
+  await expect(page.locator('#question_4')).toBeFocused();
+  await expect(page.locator('#question_4')).toBeInViewport();
+  // Canvas's own parts are still there and still work.
+  await expect(page.locator('#submit_quiz_button')).toBeVisible();
+  await expect(page.locator('.qqc-dock button')).toHaveCount(3);
+  await page.close();
+});
+
+test('the dock switches light and dark, and turns the look off; the choice is kept from quiz to quiz', async () => {
+  const page = await open();
+  const html = page.locator('html');
+  await expect(html).toHaveAttribute('data-qqc-theme', 'light');
+  await page.getByRole('button', { name: 'Switch to dark' }).click();
+  await expect(html).toHaveAttribute('data-qqc-theme', 'dark');
+  await expect(page.locator('#question_1')).toHaveCSS('background-color', 'rgb(31, 31, 36)');
+  // The interactive parts and the answer editor go dark with the page.
+  await expect(page.locator('#question_1 qqc-interactive')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('#question_2 .qqc-editor-host')).toHaveAttribute('data-theme', 'dark');
+  await page.reload();
+  await expect(page.locator('qqc-interactive')).toHaveCount(3);
+  await expect(html).toHaveAttribute('data-qqc-theme', 'dark');
+  await expect(page.locator('#question_1 qqc-interactive')).toHaveAttribute('data-theme', 'dark');
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/canvas-dark.png`, fullPage: true });
+  // Off: Canvas as it is, with the dock left to turn it back on.
+  await page.getByRole('button', { name: 'Show Canvas as it is' }).click();
+  await expect(html).not.toHaveAttribute('data-qqc-look', /.*/);
+  await expect(html).not.toHaveAttribute('data-qqc-theme', /.*/);
+  await expect(page.locator('#question_1')).not.toHaveCSS('border-radius', '14px');
+  await expect(page.locator('nav.qqc-rail')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Switch to light' })).toBeHidden();
+  await expect(page.locator('#question_2 .qqc-editor-host')).toHaveAttribute('data-theme', 'light');
+  await page.reload();
+  await expect(page.locator('qqc-interactive')).toHaveCount(3);
+  await expect(html).not.toHaveAttribute('data-qqc-look', /.*/);
+  // Back on, and back to light, for the other tests.
+  await page.getByRole('button', { name: 'Turn on the QTIQuiz look' }).click();
+  await expect(html).toHaveAttribute('data-qqc-look', '');
+  await page.getByRole('button', { name: 'Switch to light' }).click();
+  await expect(html).toHaveAttribute('data-qqc-theme', 'light');
+  await page.close();
+});
+
+test('code can be bright or dark on its own: code blocks, the code runner and code in the answer editor', async () => {
+  const page = await open();
+  const dark = page.locator('#question_2 pre', { hasText: 'print("dark")' });
+  const bright = page.locator('#question_2 div', { has: page.locator('pre', { hasText: 'a = "bright"' }) }).last();
+  const runner = page.locator('#question_2 qqc-interactive');
+  const editor = page.locator('#question_2 .qqc-editor-host');
+  const toDark = 'invert(0.92) hue-rotate(180deg)';
+  const toBright = 'invert(1) hue-rotate(180deg) brightness(1.15)';
+  // Dark, to start: the block written dark is left as it is; the bright one is turned round.
+  await expect(page.getByRole('button', { name: 'Make code bright' })).toBeVisible();
+  await expect(dark).toHaveCSS('filter', 'none');
+  await expect(bright).toHaveCSS('filter', toDark);
+  await expect(runner).toHaveAttribute('data-code', 'dark');
+  await expect(editor).toHaveAttribute('data-code', 'dark');
+  await expect(runner.locator('.code')).toHaveCSS('background-color', 'rgb(22, 21, 31)');
+  // Bright: the other way round, kept for the next quiz.
+  await page.getByRole('button', { name: 'Make code bright' }).click();
+  await expect(dark).toHaveCSS('filter', toBright);
+  await expect(bright).toHaveCSS('filter', 'none');
+  await expect(runner).toHaveAttribute('data-code', 'light');
+  await expect(editor).toHaveAttribute('data-code', 'light');
+  await expect(runner.locator('.code')).toHaveCSS('background-color', 'rgb(246, 248, 250)');
+  // The page's light or dark does not change code's.
+  await page.getByRole('button', { name: 'Switch to dark' }).click();
+  await expect(runner.locator('.code')).toHaveCSS('background-color', 'rgb(246, 248, 250)');
+  await page.reload();
+  await expect(page.locator('qqc-interactive')).toHaveCount(3);
+  await expect(page.getByRole('button', { name: 'Make code dark' })).toBeVisible();
+  await expect(dark).toHaveCSS('filter', toBright);
+  await expect(page.locator('#question_2 .qqc-editor-host')).toHaveAttribute('data-code', 'light');
+  // The look off: code as written.
+  await page.getByRole('button', { name: 'Show Canvas as it is' }).click();
+  await expect(dark).toHaveCSS('filter', 'none');
+  await expect(bright).toHaveCSS('filter', 'none');
+  await expect(runner).not.toHaveAttribute('data-code', /.*/);
+  await expect(page.getByRole('button', { name: 'Make code dark' })).toBeHidden();
+  // Back as the other tests expect it.
+  await page.getByRole('button', { name: 'Turn on the QTIQuiz look' }).click();
+  await page.getByRole('button', { name: 'Make code dark' }).click();
+  await page.getByRole('button', { name: 'Switch to light' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-qqc-theme', 'light');
+  await page.close();
+});
+
+test('one question at a time: the rail lists every question from Canvas\'s list and goes to its page', async () => {
+  const page = await context.newPage();
+  await page.route(`${URL_ONE}*`, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: onePage(Number(route.request().url().split('/').pop())) }));
+  await page.goto(`${URL_ONE}12`);
+  const rail = page.locator('nav.qqc-rail');
+  await expect(rail).toBeVisible();
+  const ticks = rail.locator('button');
+  await expect(ticks).toHaveCount(3);
+  // The one on this page is current; the others carry Canvas's marks.
+  await expect(ticks.nth(1)).toHaveAttribute('aria-current', 'true');
+  await expect(ticks.nth(0)).toHaveAttribute('aria-current', 'false');
+  await expect(ticks.nth(0)).toHaveAttribute('data-state', 'answered');
+  await expect(ticks.nth(2)).toHaveAttribute('data-state', 'flagged');
+  await rail.hover();
+  await expect(ticks.nth(0).locator('.name')).toHaveText('Question 1');
+  // Flagged here: the rail follows Canvas's list.
+  await page.locator('#question_12 .flag_question').click();
+  await expect(ticks.nth(1)).toHaveAttribute('data-state', 'flagged');
+  // Previous and Next as buttons of the look, Next at the right.
+  await expect(page.locator('.previous-question')).toHaveCSS('border-radius', '10px');
+  await expect(page.locator('.next-question')).toHaveCSS('border-radius', '10px');
+  const prevBox = (await page.locator('.previous-question').boundingBox())!;
+  const nextBox = (await page.locator('.next-question').boundingBox())!;
+  expect(nextBox.x).toBeGreaterThan(prevBox.x + 200);
+  // Matching: the prompt and its menu inside the answer's row.
+  await expect(page.locator('#question_12 .answers .answer')).toHaveCSS('padding-left', '14px');
+  // A press goes to that question's page, by Canvas's own link.
+  await rail.hover();
+  await ticks.nth(2).click();
+  await expect(page).toHaveURL(`${URL_ONE}13`);
+  await expect(page.locator('nav.qqc-rail button').nth(2)).toHaveAttribute('aria-current', 'true');
+  await page.close();
+});
+
+test('one question at a time, locked once answered: the rail shows where you are but goes nowhere', async () => {
+  const page = await context.newPage();
+  await page.route(`${URL_ONE}*`, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: onePage(Number(route.request().url().split('/').pop()), true) }));
+  await page.goto(`${URL_ONE}12`);
+  const ticks = page.locator('nav.qqc-rail button');
+  await expect(ticks).toHaveCount(3);
+  await expect(ticks.nth(1)).toHaveAttribute('aria-current', 'true');
+  await expect(ticks.nth(0)).toBeDisabled();
+  await expect(ticks.nth(2)).toBeDisabled();
+  await expect(ticks.nth(1)).toBeEnabled();
+  await expect(ticks.nth(0)).toHaveAttribute('aria-label', 'Question 1: answered, locked');
+  await page.close();
+});
+
+test('for a student, a summary takes the place of Canvas\'s side card: time, answered, flagged, not answered', async () => {
+  const page = await open();
+  const panel = page.locator('.qqc-panel');
+  await expect(panel).toBeVisible();
+  // Canvas's card stays on the page for Canvas, out of sight, and the quiz stands in the middle.
+  await expect(page.locator('#right-side #question_list')).toBeHidden();
+  const content = (await page.locator('#content').boundingBox())!;
+  const form = (await page.locator('#submit_quiz_form').boundingBox())!;
+  expect(Math.abs(form.x + form.width / 2 - (content.x + content.width / 2))).toBeLessThan(2);
+  // No room at the right of the questions in this window: the summary is above them.
+  await expect(panel).toHaveAttribute('data-inline', '');
+  expect((await panel.boundingBox())!.y).toBeLessThan(form.y);
+  // A wider window: a rail at the right of the questions.
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await expect(panel).not.toHaveAttribute('data-inline', /.*/);
+  const questions = (await page.locator('#questions').boundingBox())!;
+  expect((await panel.boundingBox())!.x).toBeGreaterThan(questions.x + questions.width);
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/canvas-summary.png` });
+  await page.setViewportSize({ width: 1100, height: 1000 });
+  // Canvas's clock, read each second and set large.
+  await expect(panel.locator('.label')).toHaveText('Time Elapsed');
+  await expect(panel.locator('.clock')).toHaveText(/^1:0[4-5]:\d\d$/);
+  const first = await panel.locator('.clock').textContent();
+  await expect(panel.locator('.clock')).not.toHaveText(first!);
+  // Four questions of a point each; the text between them is not one.
+  await expect(panel.locator('.answered dd')).toHaveText('0 of 40 pts of 4 pts');
+  await expect(panel.locator('.open dd')).toHaveText('44 pts');
+  await page.locator('#question_1 .answer', { hasText: '45°' }).click();
+  await page.locator('#question_4 .flag_question').click();
+  await expect(panel.locator('.answered dd')).toHaveText('1 of 41 pt of 4 pts');
+  await expect(panel.locator('.flagged dd')).toHaveText('11 pt');
+  await expect(panel.locator('.open dd')).toHaveText('33 pts');
+  await expect(panel.locator('.bar .a')).toHaveAttribute('style', /width: 25%/);
+  // The time can be hidden, and stays hidden from quiz to quiz.
+  await panel.getByRole('button', { name: 'Hide the time' }).click();
+  await expect(panel.locator('.clock')).toHaveText('Hidden');
+  await page.reload();
+  await expect(page.locator('.qqc-panel .clock')).toHaveText('Hidden');
+  await page.locator('.qqc-panel').getByRole('button', { name: 'Show the time' }).click();
+  await expect(page.locator('.qqc-panel .clock')).toHaveText(/^1:0\d:\d\d$/);
+  // With the look off, Canvas's own card is back.
+  await page.getByRole('button', { name: 'Show Canvas as it is' }).click();
+  await expect(page.locator('.qqc-panel')).toBeHidden();
+  await expect(page.locator('#right-side #question_list')).toBeVisible();
+  await page.getByRole('button', { name: 'Turn on the QTIQuiz look' }).click();
+  await page.close();
+});
+
+test('a teacher previewing the quiz keeps Canvas\'s own side card', async () => {
+  const page = await context.newPage();
+  await page.route(URL_TAKE, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: takePage(undefined, true) }));
+  await page.goto(URL_TAKE);
+  await expect(page.locator('qqc-interactive')).toHaveCount(3);
+  await expect(page.locator('html')).toHaveAttribute('data-qqc-look', '');
+  await expect(page.locator('.qqc-panel')).toHaveCount(0);
+  await expect(page.locator('#right-side #question_list')).toBeVisible();
+  await expect(page.locator('#preview_mode_link')).toBeVisible();
+  await page.close();
+});
+
+// A teacher editing a question on the quiz's edit page: Canvas's editor holds the question's HTML, with
+// its equations as LaTeX text (a $$ block in the same paragraph, as Canvas keeps it) and the export's code.
+const URL_EDIT = 'https://school.instructure.com/courses/1/quizzes/2/edit';
+const QUESTION_HTML = '<p>Using \\(\\sigma = \\sqrt{\\frac{1}{n}\\sum (x_i - \\bar{x})^2}\\), which step is wrong?' +
+  '$$\\begin{aligned} \\bar{x} &amp;= 5 &amp;&amp; \\text{Step 1} \\end{aligned}$$</p>' +
+  `${DARK_CODE}${BRIGHT_CODE}${widgetFallbackHtml(INTERACTIVE_TEMPLATES.explorer)}` +
+  '<table><tbody><tr><th>n</th><th>x</th></tr><tr><td>1</td><td>2</td></tr></tbody></table><p>Pick one.</p>';
+function editPage(): string {
+  const escaped = QUESTION_HTML.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  return `<!doctype html><html><head><title>Edit Quiz</title></head><body><div id="content"><div id="questions_tab">
+<div id="questions"><div class="quiz_sortable question_holder"><form class="question_form">
+<div class="question selectable multiple_choice_question ready"><div class="text"><div class="form-control question-text">
+<div class="question_content_mount"><div class="canvas-rce__skins--root rce-wrapper"><div><div class="tox tox-tinymce">[Canvas editor]</div>
+<textarea id="question_content_0" class="question_content form-control__input" name="question_text" style="display: none;">${escaped}</textarea></div></div></div>
+</div></div></div>
+<div class="button-container"><button type="button" class="btn btn-small cancel_link">Cancel</button><button type="submit" class="btn btn-small submit_button btn-primary">Update Question</button></div>
+</form></div></div>
+<form class="question_form" id="question_form_template" style="display: none;"><div class="question_content_mount"></div></form></div></div>
+<script>
+  window.tinyContent = { question_content_0: document.getElementById('question_content_0').value };
+  window.changes = 0;
+  window.tinymce = { majorVersion: '5', get(id) {
+    const textarea = document.getElementById(id);
+    if (!textarea) return null;
+    return {
+      getContent: () => window.tinyContent[id],
+      setContent: html => { window.tinyContent[id] = html; },
+      save() { textarea.value = window.tinyContent[id]; },
+      fire(name) { if (name === 'change') window.changes++; },
+    };
+  } };
+  // Update Question: Canvas reads its editor there and then.
+  document.querySelector('form.question_form').addEventListener('submit', e => {
+    e.preventDefault();
+    window.saved = window.tinymce.get('question_content_0').getContent();
+  });
+</script></body></html>`;
+}
+
+test('a teacher edits question text as students see it: equations drawn, code and interactive parts kept as they are', async () => {
+  const page = await context.newPage();
+  await page.route(URL_EDIT, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: editPage() }));
+  await page.goto(URL_EDIT);
+  const host = page.locator('.qqc-question-host');
+  await expect(host).toHaveCount(1);
+  await expect(page.locator('.question_content_mount').first()).toBeHidden();
+  const box = host.locator('.ProseMirror');
+  // The equations are drawn, not LaTeX: one in the line and the $$ block, out of its paragraph.
+  await expect(box.locator('.math-inline math')).toHaveCount(1);
+  await expect(box.locator('.math-block math')).toHaveCount(1);
+  // (KaTeX keeps the LaTeX for screen readers; the delimiters are gone.)
+  await expect(box).not.toContainText('\\(');
+  await expect(box).not.toContainText('$$');
+  // The table is a table; the colored code, the numbered code and the interactive part are kept, marked so.
+  await expect(box.locator('table th')).toHaveCount(2);
+  await expect(box.locator('.keep')).toHaveCount(3);
+  await expect(box.locator('.keep-tag').last()).toHaveText('Interactive part · kept as it is');
+  await expect(box.locator('.keep pre', { hasText: 'qqc-widget:v1:' })).toHaveCount(0);
+  if (process.env.SHOT) await page.locator('.question_form').first().screenshot({ path: `${process.env.SHOT}/canvas-question-edit.png` });
+
+  // A change typed, and Update Question pressed straight away: Canvas saves the change.
+  await box.locator('p', { hasText: 'Pick one.' }).click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' Show $x^2$ too.');
+  await page.getByRole('button', { name: 'Update Question' }).click();
+  const savedNow = () => page.evaluate(() => (window as unknown as { saved?: string }).saved ?? '');
+  await expect.poll(savedNow).toContain('Pick one. Show \\(x^2\\) too.');
+  const saved = await savedNow();
+  // Equations go back as LaTeX text, for Canvas's MathJax, as the export writes them.
+  expect(saved).toContain('\\(\\sigma = \\sqrt{\\frac{1}{n}\\sum (x_i - \\bar{x})^2}\\)');
+  expect(saved).toContain('$$\\begin{aligned} \\bar{x} &amp;= 5 &amp;&amp; \\text{Step 1} \\end{aligned}$$');
+  expect(saved).not.toContain('equation_image');
+  // What was kept comes back exactly as it was.
+  expect(saved).toContain(DARK_CODE);
+  expect(saved).toContain(BRIGHT_CODE);
+  // (as the browser writes the same HTML: &#9881; is ⚙)
+  const asWritten = (html: string) => page.evaluate(h => Object.assign(document.createElement('template'), { innerHTML: h }).innerHTML, html);
+  expect(saved).toContain(await asWritten(widgetFallbackHtml(INTERACTIVE_TEMPLATES.explorer)));
+  expect(await page.evaluate(() => (window as unknown as { changes: number }).changes)).toBeGreaterThan(0);
+
+  // Canvas's own editor, for its HTML view, and back; the choice is kept.
+  await page.getByRole('button', { name: 'Edit the HTML in Canvas’s editor instead' }).click();
+  await expect(page.locator('.question_content_mount').first()).toBeVisible();
+  await expect(host).toBeHidden();
+  await page.evaluate(() => ((window as unknown as { tinyContent: Record<string, string> }).tinyContent.question_content_0 += '<p>Added in Canvas.</p>'));
+  await page.getByRole('button', { name: 'Edit as students see it' }).click();
+  await expect(box).toContainText('Added in Canvas.');
   await page.close();
 });

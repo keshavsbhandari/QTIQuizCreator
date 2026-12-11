@@ -1,3 +1,5 @@
+import { shouldRunHere } from '@/lib/canvas/hosts';
+
 // Runs in Canvas's own page (the "main world"), where Canvas's editor (TinyMCE) lives; the extension's
 // content script cannot reach it from its own world. It does two things only, when the content script
 // asks with window.postMessage: give the HTML in the editor for an answer box, and put HTML in it, the
@@ -10,7 +12,7 @@ export default defineContentScript({
   main() {
     type Tiny = { getContent(): string; setContent(html: string): void; save(): void; fire?(name: string): void; dispatch?(name: string): void };
     const page = window as unknown as { tinymce?: { get(id: string): Tiny | null }; __qqcBridge?: boolean };
-    if (page.__qqcBridge) {
+    if (page.__qqcBridge || !shouldRunHere(document)) {
       return;
     }
     page.__qqcBridge = true;

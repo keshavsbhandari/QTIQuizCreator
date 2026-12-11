@@ -881,15 +881,137 @@ test('a teacher writes an answer’s comment and text in the same editor as the 
   await page.getByRole('link', { name: 'Done' }).click();
   await expect(host).toHaveCount(0);
 
-  // A comment for the whole question, and an answer's text from its pencil, which starts from its plain text.
+  // A comment for the whole question.
   await page.locator('.question_incorrect_comment .comment_focus').click();
   await expect(page.locator('.question_incorrect_comment').getByRole('textbox', { name: 'Comment for a wrong answer' })).toBeVisible();
   await page.getByRole('link', { name: 'Done' }).click();
   await expect(page.locator('.qqc-comment-host')).toHaveCount(0);
-  await right.locator('.edit_html').click();
-  const answerBox = right.locator('.qqc-answer-host').getByRole('textbox', { name: 'Answer text' });
-  await expect(answerBox).toContainText('Step 3');
-  await expect(right.locator('.qqc-answer-host').getByRole('toolbar', { name: 'Writing tools' })).toBeVisible();
-  if (process.env.SHOT) await right.screenshot({ path: `${process.env.SHOT}/canvas-answer-edit.png` });
+  await page.close();
+});
+
+test('each answer of a multiple choice question is written in the answer editor, saved as text or as HTML', async () => {
+  const page = await context.newPage();
+  await page.route(URL_EDIT, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: editPage() }));
+  await page.goto(URL_EDIT);
+  const hosts = page.locator('.form_answers .qqc-option-host');
+  await expect(hosts).toHaveCount(3);
+  const right = page.locator('.answer.correct_answer');
+  const host = right.locator('.qqc-option-host');
+  await expect(host.getByRole('toolbar', { name: 'Writing tools' })).toBeVisible();
+  await expect(host.getByRole('button', { name: 'Equation in the line' })).toBeVisible();
+  await expect(host.getByRole('textbox', { name: 'Answer text' })).toHaveText('Step 3');
+  // Its pencil (Canvas's own editor for it) is not needed; its one-line box is kept, out of sight.
+  await expect(right.locator('.edit_html')).toBeHidden();
+  const input = right.locator('input[name="answer_text"]');
+  const keptInPage = () => input.evaluate(el => el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none');
+  expect(await keptInPage()).toBe(true);
+
+  // Plain words stay plain text, as Canvas keeps a plain answer.
+  const box = host.getByRole('textbox', { name: 'Answer text' });
+  await box.locator('p').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' is wrong');
+  await expect(input).toHaveValue('Step 3 is wrong');
+  await expect(right.locator('.select_answer .answer_html')).toHaveJSProperty('innerHTML', '');
+  // An equation (or any formatting) makes it HTML, with the equation as LaTeX text for Canvas's MathJax.
+  await page.keyboard.type(': $(-3)^2 = 9$');
+  await expect(box.locator('.math-inline math')).toHaveCount(1);
+  await expect.poll(() => right.locator('.select_answer .answer_html').evaluate(el => el.innerHTML)).toContain('\\((-3)^2 = 9\\)');
+  await expect(right.locator('input[name="answer_html"]')).toHaveValue(/\\\(\(-3\)\^2 = 9\\\)/);
+  expect(await keptInPage()).toBe(true);
+  if (process.env.SHOT) await page.locator('.form_answers').screenshot({ path: `${process.env.SHOT}/canvas-answer-editors.png` });
+
+  // Canvas's editor chosen: the answers go back to Canvas's boxes, and come back with ours.
+  await page.getByRole('button', { name: 'Edit the HTML in Canvas’s editor instead' }).click();
+  await expect(hosts).toHaveCount(0);
+  await expect(right.locator('.edit_html')).toBeVisible();
+  await expect(input).not.toHaveClass(/qqc-kept-input/);
+  await page.getByRole('button', { name: 'Edit as students see it' }).click();
+  await expect(hosts).toHaveCount(3);
+  await page.close();
+});
+
+// The quiz's list of questions past 25: Canvas sends each as a teaser (its name and text) and turns
+// "Show Question Details" off; pressing a teaser's name loads the question and draws it in full.
+const URL_LIST = 'https://school.instructure.com/courses/1/quizzes/3/edit';
+const MANY = 27;
+const fullQuestion = (n: number) => `<div class="display_question question multiple_choice_question" id="question_${n}">
+<div class="header"><span class="name question_name" role="heading" aria-level="2">Question ${n}</span>
+<span class="question_points_holder"><span class="points question_points">1</span> pts</span></div>
+<div class="links"><a href="#" class="edit_question_link no-hover" title="Edit this Question">✎</a><a href="#" class="delete_question_link no-hover" title="Delete this Question">🗑</a></div>
+<div class="text"><div id="question_${n}_question_text" class="question_text user_content">What is ${n} + 1?</div>
+<div class="answers">${[n, n + 1, n + 2].map((a, i) => `<div class="answer answer_for_none${i === 1 ? ' correct_answer' : ''}" id="answer_${n}${i}">
+<div class="select_answer answer_type"><input id="answer-${n}${i}" type="radio" class="question_input" disabled>&nbsp;<label for="answer-${n}${i}"><div class="answer_text">${a}</div><div class="answer_html"></div></label></div>
+<div class="quiz_comment${i === 1 ? '' : ' empty'}"><div class="answer_comment">${i === 1 ? 'One more than ' + n + '.' : ''}</div><div class="answer_comment_html"></div></div></div>`).join('')}</div>
+<div class="question_comments"><div class="quiz_comment question_neutral_comment"><div class="neutral_comments_header comments_header">General answer comments</div><div class="question_comment_text neutral_comments">Count on by one.</div></div></div>
+</div></div>`;
+const teaser = (n: number) => `<div class="quiz_sortable question_holder question_teaser" id="question_teaser_${n}">
+<div class="display_question question" id="question_${n}"><div class="header"><a href="#" class="question_name name question_teaser_link" title="Click to show full question details">Question ${n}</a></div>
+<div class="links"><a href="#" class="edit_teaser_link no-hover" title="Edit this Question">✎</a><a href="#" class="delete_question_link no-hover" title="Delete this Question">🗑</a></div>
+<div class="text"><div class="teaser question_text user_content">What is ${n} + 1?</div></div></div></div>`;
+
+function listPage(): string {
+  const full = Object.fromEntries(Array.from({ length: MANY }, (_, i) => [i + 1, fullQuestion(i + 1)]));
+  return `<!doctype html><html><head><title>Edit Quiz</title><style>
+#questions.brief .question_holder .display_question .answer, #questions.brief .question_holder .display_question .quiz_comment { display: none; }
+#questions .answer { opacity: .5; } #questions .answer.correct_answer { opacity: 1; }
+body { margin: 0; } #content { padding: 20px; }
+</style></head><body><div id="content"><div id="questions_tab">
+<div id="show_question_details_wrap"><input type="checkbox" id="show_question_details" disabled> <label for="show_question_details">Show Question Details</label>
+<span id="question-detail-disabled" class="hint">NOTE: Question details not available when more than 25.</span></div>
+<div id="questions" class="question_editing brief show_correct_answers" style="border-width:0">${Array.from({ length: MANY }, (_, i) => teaser(i + 1)).join('')}</div>
+<div style="text-align: center;" class="add_question question_editing"><a href="#" class="add_question_link btn">New Question</a> <a href="#" class="add_question_group_link btn">New Question Group</a></div>
+</div></div>
+<script>
+  const full = ${JSON.stringify(full)};
+  window.inFlight = 0; window.maxInFlight = 0;
+  // Canvas: a teaser's name pressed loads the question, then draws it in its place and puts the cursor on its name.
+  document.getElementById('questions').addEventListener('click', e => {
+    const link = e.target.closest('.question_teaser_link');
+    if (!link) return;
+    e.preventDefault();
+    const teaser = link.closest('.question_teaser');
+    teaser.querySelector('.teaser.question_text').textContent = 'Loading Question...';
+    window.maxInFlight = Math.max(window.maxInFlight, ++window.inFlight);
+    setTimeout(() => {
+      window.inFlight--;
+      const n = teaser.id.replace('question_teaser_', '');
+      const holder = document.createElement('div');
+      holder.className = 'quiz_sortable question_holder';
+      holder.innerHTML = full[n];
+      teaser.after(holder);
+      teaser.remove();
+      const name = holder.querySelector('.question_name');
+      name.tabIndex = 0;
+      name.focus();
+    }, 60);
+  });
+</script></body></html>`;
+}
+
+test('past 25 questions, every question is loaded and shown with its answers, in cards, without moving the page', async () => {
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.route(URL_LIST, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: listPage() }));
+  await page.goto(URL_LIST);
+  await expect(page.locator('html')).toHaveAttribute('data-qqc-edit', '');
+  await expect(page.locator('.qqc-list-bar')).toHaveText(`${MANY} questions · every question shown with its answers`, { timeout: 15000 });
+  await expect(page.locator('.question_teaser')).toHaveCount(0);
+  await expect(page.locator('#questions')).not.toHaveClass(/brief/);
+  // Canvas is asked for a few at a time, and the page stays where it was while they come in.
+  expect(await page.evaluate(() => (window as unknown as { maxInFlight: number }).maxInFlight)).toBeLessThanOrEqual(4);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  // Every answer and comment shown, in cards: the right answer green and marked, none faded.
+  await expect(page.locator('#questions .answer')).toHaveCount(MANY * 3);
+  const last = page.locator(`#question_${MANY}`);
+  await expect(last.locator('.answer').first()).toBeVisible();
+  await expect(last.locator('.answer').first()).toHaveCSS('opacity', '1');
+  await expect(last).toHaveCSS('border-radius', '14px');
+  await expect(last.locator('.answer.correct_answer')).toHaveCSS('background-color', 'rgb(239, 250, 243)');
+  await expect(last.locator('.answer.correct_answer .quiz_comment')).toContainText(`One more than ${MANY}.`);
+  await expect(last.locator('.question_neutral_comment')).toBeVisible();
+  // Canvas's note about 25 is not needed.
+  await expect(page.locator('#show_question_details_wrap')).toBeHidden();
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/canvas-question-list.png` });
   await page.close();
 });

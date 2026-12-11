@@ -17,9 +17,11 @@
       <nav class="views" aria-label="Sections">
         <button type="button" class="view-tab narrow-only" data-view="write">Write</button>
         <button type="button" class="view-tab" data-view="quiz" aria-current="page">Quiz</button>
-        <button type="button" class="view-tab" data-view="snippet"><span class="wide-only">Code snippet</span><span class="narrow-only">Snippet</span></button>
-        <button type="button" class="view-tab" data-view="help">Help</button>
-        <button type="button" class="view-tab" data-view="support" aria-label="Support"><span class="wide-only">Support</span><span class="narrow-only" aria-hidden="true">♥</span></button>
+        <button type="button" class="view-tab" data-view="snippet"><span class="wide-only">Code snippet</span><span class="narrow-only">Code</span></button>
+        <button type="button" class="view-tab" data-view="saved">Saved</button>
+        <button type="button" class="view-tab icon-narrow" id="tourTab" title="A short tour of how it works" aria-label="Tour"><span class="wide-only">Tour</span><svg class="narrow-only" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m12.8 7.2-1.7 3.9-3.9 1.7 1.7-3.9z" fill="currentColor"/></svg></button>
+        <button type="button" class="view-tab icon-narrow" data-view="help" aria-label="Help"><span class="wide-only">Help</span><span class="narrow-only" aria-hidden="true">?</span></button>
+        <button type="button" class="view-tab icon-narrow" data-view="support" aria-label="Support"><span class="wide-only">Support</span><span class="narrow-only" aria-hidden="true">♥</span></button>
       </nav>
       <div class="top-actions">
         <button type="button" id="themeToggle" class="icon-button" aria-label="Switch to dark theme" title="Switch to dark theme">
@@ -129,6 +131,7 @@
                 <label><input type="checkbox" name="kind" value="concepts" /><span>Concepts</span></label>
                 <label><input type="checkbox" name="kind" value="scenario" /><span>Apply to a scenario</span></label>
                 <label><input type="checkbox" name="kind" value="definitions" /><span>Definitions</span></label>
+                <label><input type="checkbox" name="kind" value="math" /><span>Math problems</span></label>
                 <label><input type="checkbox" name="kind" value="code-output" /><span>What does this code print?</span></label>
                 <label><input type="checkbox" name="kind" value="find-bug" /><span>Find the bug</span></label>
                 <label><input type="checkbox" name="kind" value="complete-code" /><span>Complete the code</span></label>
@@ -176,10 +179,19 @@
           </section>
 
           <section class="card part-paste" aria-labelledby="h-paste">
-            <h2 id="h-paste"><span class="no">2</span> Paste the quiz</h2>
-            <p class="say">Paste the JSON the AI gave you. Extra text or <code>```json</code> fences around it are fine.</p>
-            <textarea id="json" class="code-input" rows="12" spellcheck="false" placeholder='{ "title": "...", "questions": [ ... ] }'></textarea>
+            <h2 id="h-paste"><span class="no">2</span> Bring the quiz in</h2>
+            <p class="say">When the AI answers, click <strong>View questions</strong> on its reply and the quiz comes here by itself. Or copy the AI's answer and paste it here.</p>
+            <div id="pasteZone" class="paste-zone" tabindex="0" role="group" aria-label="Paste the AI's answer here">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6v2H9zM7 5H5.5A1.5 1.5 0 0 0 4 6.5v13A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5v-13A1.5 1.5 0 0 0 18.5 5H17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 10v7M8.5 13.5 12 17l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span class="paste-text">Click here and press <kbd>⌘V</kbd>, or</span>
+              <button type="button" id="pasteButton" class="small main">Paste the AI's answer</button>
+            </div>
             <div id="status" class="status" role="status" aria-live="polite"></div>
+            <details id="jsonMore" class="more json-more">
+              <summary>Show the JSON</summary>
+              <p class="fine">The quiz as text. Extra text or <code>```json</code> fences around it are fine.</p>
+              <textarea id="json" class="code-input" rows="12" spellcheck="false" placeholder='{ "title": "...", "questions": [ ... ] }'></textarea>
+            </details>
           </section>
 
           <section class="card part-code" aria-labelledby="h-code">
@@ -242,6 +254,14 @@
               <span class="track" aria-hidden="true"></span>
               <span>Canvas shuffles the answers for each student</span>
             </label>
+            <div class="field" id="equationsField" hidden>
+              <label for="equations">Equations in Canvas</label>
+              <select id="equations">
+                <option value="latex">As LaTeX, which Canvas draws (MathJax)</option>
+                <option value="image">As Canvas equation images</option>
+              </select>
+              <p class="fine">If Canvas shows the LaTeX itself instead of the equations, download again with equation images.</p>
+            </div>
             <button type="button" id="download" class="main" disabled>Download QTI .zip</button>
             <p id="exportNote" class="fine"></p>
             <ol class="fine steps-list">
@@ -264,7 +284,7 @@
           <div id="previewBody" class="panel-body preview">
           <div class="preview-head">
             <h2 id="h-preview" class="sr-only">Preview</h2>
-            <p class="fine">Correct answers are marked. Fix anything with <strong>Edit</strong>; no need to ask the AI again. The export puts answers in a random order.</p>
+            <p class="fine">Correct answers are marked. Fix anything with <strong>Edit</strong>, or select questions with <strong>Redo</strong> to have the AI rewrite them. The export puts answers in a random order.</p>
             <span id="previewCount" class="fine"></span>
           </div>
           <div id="quizHead" class="quiz-head" hidden>
@@ -273,27 +293,21 @@
               <p id="quizDescription" class="say"></p>
             </div>
             <div class="quiz-head-actions">
+              <button type="button" id="redoClear" class="small quiet" hidden>Clear</button>
+              <button type="button" id="redoSend" class="small main redo-send" hidden></button>
               <button type="button" id="undoEdit" class="small quiet" hidden>Undo edit</button>
               <button type="button" id="editDetails" class="small">Edit</button>
               <button type="button" id="tryQuiz" class="small">Try it</button>
               <button type="button" id="previewDownload" class="small main">Download .zip</button>
             </div>
           </div>
+          <div id="savedNote" class="saved-note" hidden>
+            <span id="savedText"></span>
+            <button type="button" id="savedKeep" class="small quiet"></button>
+            <button type="button" id="newQuiz" class="small quiet">New quiz</button>
+          </div>
           <div id="orphans" class="orphans" hidden></div>
           <ol id="questions" class="questions"></ol>
-          <div id="redoBar" class="redo-bar" hidden>
-            <div class="redo-top">
-              <strong id="redoCount"></strong>
-              <button type="button" id="redoClear" class="small quiet">Clear</button>
-            </div>
-            <label class="sr-only" for="redoNote">What should change</label>
-            <input id="redoNote" type="text" placeholder="What should change? (optional) e.g. too easy, clearer wording" />
-            <div class="redo-actions">
-              <button type="button" id="redoSend" class="small main">Ask the chat to redo them</button>
-              <button type="button" id="redoCopy" class="small">Copy the request</button>
-            </div>
-            <p id="redoHint" class="fine"></p>
-          </div>
           <p id="previewEmpty" class="empty">Paste a quiz in step 2 to see it here.</p>
           <input id="imageFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden />
           </div>
@@ -341,26 +355,42 @@
       <section id="view-help" class="view" hidden>
         <div class="help card">
           <h2>How it works</h2>
-          <p>QTIQuiz Creator opens in Chrome's side panel, next to ChatGPT, Claude, Gemini or Canvas, and stays open as you switch tabs. Click its toolbar icon or press <kbd id="shortcut">⌥⇧Q</kbd> on one of those chats. <button type="button" id="changeShortcut" class="small">Change shortcut</button> <button type="button" id="startTour" class="small main">Take the tour</button></p>
+          <p>QTIQuiz Creator opens in Chrome's side panel, next to ChatGPT, Claude or Gemini, and belongs to that chat's tab: switch to another tab and it steps aside, come back and it is there. Click its toolbar icon or press <span id="shortcut"><kbd>Alt+Shift+Q</kbd> on Windows, <kbd>⌥⇧Q</kbd> (Option+Shift+Q) on a Mac</span> on one of those chats to open it, and again to close it. <button type="button" id="changeShortcut" class="small">Change shortcut</button> <button type="button" id="startTour" class="small main">Take the tour</button></p>
           <ol>
             <li><strong>Write the prompt.</strong> Open ChatGPT, Claude or Gemini, open this panel beside it (the shortcut works on those sites), and describe the quiz: click a colored part of the settings to change it, or load an example. Click <strong>Add to Claude</strong> (or the chat you have open): the prompt goes into the chat's message box. Attach your course material and send. Not on a chat? <strong>Open in ChatGPT</strong>, <strong>Claude</strong> or <strong>Gemini</strong> opens one.</li>
             <li><strong>Get the questions.</strong> When the reply with the quiz arrives, it opens here by itself, ready to download. In a chat the panel wrote into, each quiz also gets a <strong>View questions</strong> button on its code block. Or copy the reply and paste it in step 2.</li>
-            <li><strong>Check the preview.</strong> Fix small mistakes with <strong>Edit</strong>. To have the AI rewrite some questions, click <strong>Redo</strong> on them and ask the chat: its answer has an <strong>Update questions</strong> button, and only those questions change. Add images, pick how code looks, and <strong>Try it</strong> as a student would.</li>
+            <li><strong>Check the preview.</strong> Fix small mistakes with <strong>Edit</strong>. To have the AI rewrite some questions, select them with <strong>Redo</strong> and click <strong>Redo in …</strong> at the top right: only those questions change. Point between two questions to ask the chat for a new one there. Every quiz is kept under <strong>Saved</strong>, with its settings; a downloaded zip can be opened there again. Add images, pick how code looks, and <strong>Try it</strong> as a student would.</li>
             <li><strong>Export.</strong> Download the zip and import it in Canvas under Settings → Import Course Content → QTI .zip file.</li>
           </ol>
           <h3>Code</h3>
           <p>Code in <code>```python</code> … <code>```</code> fences is colored with the theme you pick, in questions, answers and feedback. Short code in single <code>`backticks`</code> is shown in a code font.</p>
+          <h3>Equations and tables</h3>
+          <p>Math is written in LaTeX: <code>\( … \)</code> inside a sentence, <code>$$ … $$</code> on a line of its own. The preview draws it as Canvas will. When editing a question, <strong>Insert…</strong> adds an equation where the cursor is: one line, lines lined up at <code>=</code>, on the left, centered or on the right, a system of equations, or a function with conditions. It also adds a table, written as <code>| a | b |</code> rows. Canvas draws the LaTeX with MathJax; if your Canvas shows the LaTeX itself instead, choose <strong>Equations in Canvas → As Canvas equation images</strong> in step 3 and download again.</p>
           <h3>Images</h3>
-          <p>Use <strong>Add image</strong> on a question in the preview. Images go inside the zip, and Canvas copies them into the course's Files when you import. Add a short description for students who use screen readers. Images stay attached as long as the question text does not change.</p>
+          <p>Use <strong>Add image</strong> on a question in the preview. <strong>Upload a picture</strong> from your computer, or, with the panel beside a chat, have it made there: <strong>Make a picture</strong> (ChatGPT, Gemini) or <strong>Draw a diagram</strong> (any of them, as SVG). The chat gets that question and its answers; you say what to show and send it. What it makes comes back to that question by itself, and a newer one replaces it; each one in the reply also gets an <strong>Add to question N</strong> button. Images go inside the zip, and Canvas copies them into the course's Files when you import. Add a short description for students who use screen readers. Images stay attached as long as the question text does not change.</p>
           <h3>Good to know</h3>
           <ul>
             <li>The zip makes a Classic Quiz. Canvas can migrate it to New Quizzes afterwards.</li>
-            <li>Only multiple-choice questions with one correct answer are supported. Math is shown as plain text.</li>
+            <li>Only multiple-choice questions with one correct answer are supported.</li>
             <li>The extension sends nothing anywhere. The prompt goes to a chat only when you add it there, or open one with it.</li>
-            <li>On chatgpt.com, claude.ai and gemini.google.com the extension looks at code blocks in replies of chats it wrote into, to find quizzes. It reads nothing else there and keeps nothing until the quiz comes to this panel.</li>
+            <li>On chatgpt.com, claude.ai and gemini.google.com the extension looks at code blocks in replies of chats it wrote into, to find quizzes. After you ask there for a picture, it also looks at the pictures in the reply. It reads nothing else there and keeps nothing until the quiz or picture comes to this panel. The first picture request asks Chrome to let it download pictures from where ChatGPT and Gemini keep them.</li>
           </ul>
         </div>
       </section>
+      <section id="view-saved" class="view" hidden>
+        <div class="help saved">
+          <h2>Saved quizzes</h2>
+          <p>Every quiz you make is kept here, in this browser, until you delete it. Download a zip to keep a copy elsewhere (or to import into Canvas); open that zip here again to go on working on it.</p>
+          <div class="saved-actions">
+            <button type="button" id="newQuiz2" class="main">New quiz</button>
+            <button type="button" id="openZip">Open a zip…</button>
+            <input id="zipFile" type="file" accept=".zip,application/zip" hidden />
+          </div>
+          <ul id="savedList" class="saved-list"></ul>
+          <p id="savedEmpty" class="empty">Nothing saved yet. Quizzes you make or paste show up here.</p>
+        </div>
+      </section>
+
       <section id="view-support" class="view" hidden>
         <div class="help card support">
           <h2>Why this exists</h2>

@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type JSZipType from 'jszip';
+import { deflateSync } from 'node:zlib';
 
 const JSZip = createRequire(import.meta.url)('jszip') as typeof JSZipType;
 const EXT = join(dirname(fileURLToPath(import.meta.url)), '..', '.output', 'chrome-mv3');
@@ -24,6 +25,37 @@ const QUIZ = {
 const QUIZ_JSON = JSON.stringify(QUIZ, null, 2);
 // Not quite a quiz: no correct answer marked.
 const BROKEN_JSON = JSON.stringify({ title: 'Broken', questions: [{ question: 'Q?', options: [['a', '', ''], ['b', '', '']] }] });
+
+/** A plain 300×300 PNG, the size of a picture a chat makes (small ones are icons and get no button). */
+function png(width: number, height: number): Buffer {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (bytes: Buffer) => {
+    let c = 0xffffffff;
+    for (const b of bytes) c = crcTable[(c ^ b) & 0xff]! ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc(body), body.length + 4);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; // 8-bit
+  header[9] = 2; // RGB
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(width * 3, 0x7a)]);
+  const raw = Buffer.concat(Array.from({ length: height }, () => row));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+const PICTURE = png(300, 300);
 
 const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
@@ -83,6 +115,13 @@ test.beforeAll(async () => {
       localStorage.setItem('qtiq:write-view', 'form');
     }
   });
+  // A new tab starts a new quiz; the tests carry work from page to page, so they say they have started
+  // (one test leaves this out with ?fresh).
+  await context.addInitScript(() => {
+    if (location.protocol === 'chrome-extension:' && !location.search.includes('fresh')) {
+      sessionStorage.setItem('qtiq:tab-started', '1');
+    }
+  });
   // The install opens the app in a tab, with its tour; it would take quizzes meant for the tests' pages.
   const welcome = context.pages().find(p => p.url().includes('options.html'))
     ?? (await context.waitForEvent('page', { timeout: 5000 }).catch(() => null));
@@ -92,7 +131,8 @@ test.beforeAll(async () => {
   // Never reach the real sites.
   await context.route(/^https:\/\/chatgpt\.com\//, route =>
     route.fulfill({ body: route.request().url().endsWith('/compose') ? composePage() : chatPage('chatgpt'), contentType: 'text/html' }));
-  await context.route(/^https:\/\/claude\.ai\//, route => route.fulfill({ body: chatPage('claude'), contentType: 'text/html' }));
+  await context.route(/^https:\/\/claude\.ai\//, route =>
+    route.fulfill({ body: route.request().url().endsWith('/new') ? composePage() : chatPage('claude'), contentType: 'text/html' }));
   await context.route(/^https:\/\/gemini\.google\.com\//, route => route.fulfill({ body: composePage(), contentType: 'text/html' }));
   await context.route(/^https:\/\/example\.com\//, route => route.fulfill({ body: '<!doctype html><title>Elsewhere</title><p>Not a chat</p>', contentType: 'text/html' }));
 });
@@ -190,15 +230,16 @@ test('Claude: the button works there too', async () => {
 });
 
 test('the toolbar icon and a keyboard shortcut open the app in the side panel', async () => {
-  expect(await worker.evaluate(() => chrome.sidePanel.getPanelBehavior())).toEqual({ openPanelOnActionClick: true });
+  // The icon's click on a chat comes to the extension, which opens or closes the panel as the shortcut does.
+  expect(await worker.evaluate(() => chrome.sidePanel.getPanelBehavior())).toEqual({ openPanelOnActionClick: false });
   const command = await worker.evaluate(async () => (await chrome.commands.getAll()).find(c => c.name === 'open-side-panel'));
   expect(command?.description).toBe('Open QTIQuiz Creator beside ChatGPT, Claude or Gemini');
   expect(command?.shortcut).toMatch(/Q/);
 
-  // Help shows the shortcut Chrome actually assigned.
+  // Help names the default shortcut for both Windows and Mac.
   const page = await openApp();
   await page.click('.view-tab[data-view="help"]');
-  await expect(page.locator('#shortcut')).toHaveText(command!.shortcut!);
+  await expect(page.locator('#shortcut')).toHaveText('Alt+Shift+Q on Windows, ⌥⇧Q (Option+Shift+Q) on a Mac');
   await page.close();
 });
 
@@ -331,7 +372,7 @@ test('Gemini: the panel adds the prompt there too', async () => {
   await panel.close();
 });
 
-test('redo: picked questions go to the chat, and only they change when the answer comes back', async () => {
+test('redo: selected questions go to the chat from the top-right button, and only they change', async () => {
   await worker.evaluate(() => chrome.storage.local.remove('qtiq:draft'));
   await sendFromChat(QUIZ_JSON, 'ChatGPT', Date.now());
   const panel = await openApp();
@@ -339,15 +380,20 @@ test('redo: picked questions go to the chat, and only they change when the answe
   const chat = await context.newPage();
   await chat.goto('https://chatgpt.com/c/compose');
 
-  // Pick question 2; the bar says what will happen and sends the request into the chat's message box.
+  // Select questions with Redo; the button at the top right appears and counts them.
+  const send = panel.locator('#redoSend');
+  await expect(send).toBeHidden();
+  await panel.getByRole('button', { name: 'Redo question 1 with the AI' }).click();
   await panel.getByRole('button', { name: 'Redo question 2 with the AI' }).click();
-  await expect(panel.locator('#redoCount')).toHaveText('Redo question 2');
-  await panel.fill('#redoNote', 'make it harder');
-  await panel.locator('#redoSend').click();
-  await expect(panel.locator('#toast')).toContainText('The request is in ChatGPT');
+  await expect(send).toHaveText('Redo 2 in ChatGPT');
+  await panel.getByRole('button', { name: 'Redo question 1 with the AI' }).click(); // Unselect.
+  await expect(send).toHaveText('Redo 1 in ChatGPT');
+  await expect(panel.getByRole('button', { name: 'Redo question 2 with the AI' })).toHaveAttribute('aria-pressed', 'true');
+  await send.click();
+  await expect(panel.locator('#toast')).toContainText('in the ChatGPT message box');
+  await expect(send).toBeHidden();
   const typed = await chat.locator('#composer').innerText();
   expect(typed).toContain('rewrite question 2');
-  expect(typed).toContain('make it harder');
   expect(typed).toContain('"update": true');
   await expect(panel.locator('#questions > li').nth(1)).toContainText('Waiting for the chat');
 
@@ -377,7 +423,7 @@ test('redo: picked questions go to the chat, and only they change when the answe
   await panel.close();
 });
 
-test('the toolbar icon opens the panel on a chat, and a popup that says so anywhere else', async () => {
+test('the panel is only for chats: elsewhere it is off, and the icon shows where it works, with the tour', async () => {
   const chat = await context.newPage();
   await chat.goto('https://claude.ai/chat/x');
   const other = await context.newPage();
@@ -387,15 +433,40 @@ test('the toolbar icon opens the panel on a chat, and a popup that says so anywh
     const tabs = await chrome.tabs.query({});
     const chat = tabs.find(t => t.url?.startsWith('https://claude.ai/'));
     const other = tabs.filter(t => !t.url).sort((a, b) => b.id! - a.id!)[0];
-    return [await chrome.action.getPopup({ tabId: chat!.id! }), await chrome.action.getPopup({ tabId: other!.id! })];
+    return [
+      await chrome.action.getPopup({ tabId: chat!.id! }),
+      await chrome.action.getPopup({ tabId: other!.id! }),
+      (await chrome.sidePanel.getOptions({ tabId: chat!.id! })).enabled && (await chrome.sidePanel.getOptions({ tabId: chat!.id! })).path,
+      (await chrome.sidePanel.getOptions({ tabId: other!.id! })).enabled,
+    ];
   });
-  await expect.poll(popups).toEqual(['', expect.stringMatching(/popup\.html$/)]);
+  await expect.poll(popups).toEqual(['', expect.stringMatching(/popup\.html$/), 'options.html', false]);
 
   const popup = await context.newPage();
   await popup.goto(`chrome-extension://${extId}/popup.html`);
-  await expect(popup.locator('main')).toContainText('It works beside ChatGPT, Claude and Gemini');
+  await popup.evaluate(() => localStorage.removeItem('qtiq:popup-seen'));
+  await popup.reload();
+  // The first time, a welcome; the tour is the main thing to do.
+  await expect(popup.locator('h1')).toHaveText('Welcome!');
+  await expect(popup.locator('main')).toContainText('It opens beside ChatGPT, Claude or Gemini');
   await expect(popup.getByRole('button', { name: 'Gemini' })).toBeVisible();
-  await popup.close();
+  await expect(popup.getByRole('button', { name: /Open the app here/ })).toHaveCount(0);
+  // After that, a reminder, with the tour still offered.
+  await popup.reload();
+  await expect(popup.locator('h1')).toHaveText('Just a reminder');
+  await expect(popup.locator('body')).toHaveClass(/again/);
+  // The tour starts in a tab.
+  const touring = context.waitForEvent('page');
+  await popup.getByRole('button', { name: /Take the tour again/ }).click();
+  const tour = await touring;
+  await expect(tour).toHaveURL(/options\.html\?tour/);
+  await expect(tour.locator('.tour-card')).toContainText('Welcome');
+  await tour.close();
+  // As a page, for the shortcut when the popup cannot open. (The tour button closed the popup.)
+  const page = await context.newPage();
+  await page.goto(`chrome-extension://${extId}/popup.html?page`);
+  await expect(page.locator('body')).toHaveClass(/page/);
+  await page.close();
   await other.close();
   await chat.close();
 });
@@ -417,4 +488,124 @@ test('the panel and a tab stay in step', async () => {
   await expect(panel.locator('html')).toHaveAttribute('data-theme', 'light');
   await panel.close();
   await tab.close();
+});
+
+test('Add image: a diagram from the chat lands on that question only, and a newer one replaces it', async () => {
+  await worker.evaluate(() => chrome.storage.local.remove('qtiq:draft'));
+  await sendFromChat(QUIZ_JSON, 'Claude', Date.now());
+  const panel = await openApp();
+  await expect(panel.locator('#questions > li')).toHaveCount(2);
+  // Away from a chat: only Upload, and a note on where the AI can make one.
+  await panel.locator('[data-question="2"]').click();
+  await expect(panel.locator('.image-choices')).toContainText('open the app in the side panel');
+  await expect(panel.locator('.image-choices button', { hasText: 'Draw a diagram' })).toHaveCount(0);
+  await panel.locator('.image-choices button', { hasText: 'Cancel' }).click();
+
+  const chat = await context.newPage();
+  await chat.goto('https://claude.ai/new');
+  await expect(panel.locator('#sendToChat')).toHaveText('Add to Claude');
+  await panel.locator('[data-question="2"]').click();
+  // Claude makes no pictures, but draws diagrams.
+  await expect(panel.locator('.image-choices button', { hasText: 'Make a picture' })).toHaveCount(0);
+  await expect(panel.locator('.image-choices')).toContainText('Claude can’t make pictures');
+  await panel.locator('.image-choices button', { hasText: 'Draw a diagram in Claude' }).click();
+  await expect(panel.locator('#toast')).toContainText('it will appear on question 2');
+  await expect(panel.locator('#questions > li').nth(1)).toContainText('Waiting for the diagram');
+  const typed = await chat.locator('#composer').innerText();
+  expect(typed).toContain('```svg');
+  expect(typed).toContain('What stops a recursive function?');
+  expect(typed).toContain('- A base case');
+  expect(typed.trimEnd().endsWith('What the diagram should show:')).toBe(true);
+
+  // The reply: an SVG code block. It goes to question 2 by itself, cleaned, with its title as the description.
+  const reply = (svg: string) => chat.evaluate(code => {
+    const pre = document.createElement('pre');
+    const el = document.createElement('code');
+    el.textContent = code;
+    pre.append(el);
+    const div = document.createElement('div');
+    div.setAttribute('data-testid', 'assistant-message');
+    div.append(pre);
+    document.getElementById('thread')!.append(div);
+  }, svg);
+  await reply('<svg viewBox="0 0 200 100" onload="alert(1)"><title>A call stack, three calls deep</title><script>alert(2)</script><rect width="200" height="100" fill="#fff"/></svg>');
+  const images = panel.locator('#questions > li').nth(1).locator('.image');
+  await expect(images).toHaveCount(1, { timeout: 8000 });
+  await expect(images.locator('input')).toHaveValue('A call stack, three calls deep');
+  await expect(panel.locator('#toast')).toContainText('Added the diagram from Claude to question 2');
+  await expect(panel.locator('#questions > li').first().locator('.image')).toHaveCount(0);
+  await expect(chat.locator('qtiq-quiz-buttons [data-qtiq="add-image"]')).toHaveText('✓ Added to question 2');
+  const stored = await images.locator('img').evaluate(async img => (await fetch((img as HTMLImageElement).src)).text());
+  expect(stored).toContain('xmlns="http://www.w3.org/2000/svg"');
+  expect(stored).toContain('width="200" height="100"');
+  expect(stored).not.toMatch(/script|onload/);
+
+  // A newer diagram replaces it; it stays the only one.
+  await reply('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><title>Second try</title></svg>');
+  await expect(images.locator('input')).toHaveValue('Second try', { timeout: 8000 });
+  await expect(images).toHaveCount(1);
+  // The older one's button can bring it back, by a click.
+  await chat.locator('qtiq-quiz-buttons [data-qtiq="add-image"]').first().click();
+  await expect(images.locator('input')).toHaveValue('A call stack, three calls deep', { timeout: 8000 });
+  await expect(images).toHaveCount(1);
+  await chat.close();
+  await panel.close();
+});
+
+test('Add image: a picture made in ChatGPT comes back to the question', async () => {
+  await worker.evaluate(() => chrome.storage.local.remove('qtiq:draft'));
+  await sendFromChat(QUIZ_JSON, 'ChatGPT', Date.now());
+  const panel = await openApp();
+  await expect(panel.locator('#questions > li')).toHaveCount(2);
+  const chat = await context.newPage();
+  await chat.goto('https://chatgpt.com/c/compose');
+  await expect(panel.locator('#sendToChat')).toHaveText('Add to ChatGPT');
+  await panel.locator('[data-question="1"]').click();
+  await expect(panel.locator('.image-choices button', { hasText: 'Draw a diagram in ChatGPT' })).toBeVisible();
+  // Picture requests ask for the picture hosts; the test grants them up front so no dialog shows.
+  await panel.evaluate(() => { chrome.permissions.request = () => Promise.resolve(true); });
+  await panel.locator('.image-choices button', { hasText: 'Make a picture in ChatGPT' }).click();
+  await expect(panel.locator('#questions > li').first()).toContainText('Waiting for the picture');
+  await expect(panel.locator('#toast')).toContainText('it will appear on question 1');
+  await expect(chat.locator('#composer')).toContainText('What the picture should show:');
+
+  // The picture shows up in the reply (an image of this site), and goes to question 1 once it settles.
+  await chat.route('https://chatgpt.com/backend-api/estuary/content*', route => route.fulfill({ body: PICTURE, contentType: 'image/png' }));
+  await chat.evaluate(() => {
+    const img = document.createElement('img');
+    img.src = 'https://chatgpt.com/backend-api/estuary/content?id=file_1';
+    img.width = 300;
+    const div = document.createElement('div');
+    div.setAttribute('data-chatgpt-assistant-response', '');
+    div.append(img);
+    document.getElementById('thread')!.append(div);
+  });
+  const images = panel.locator('#questions > li').first().locator('.image');
+  await expect(images).toHaveCount(1, { timeout: 10000 });
+  await expect(panel.locator('#toast')).toContainText('Added the picture from ChatGPT to question 1');
+  const size = await images.locator('img').evaluate(img => (img as HTMLImageElement).naturalWidth);
+  expect(size).toBe(300);
+  await chat.close();
+  await panel.close();
+});
+
+test('beside a chat there is one button; the content script put in again does not run twice', async () => {
+  await worker.evaluate(() => chrome.storage.local.remove('qtiq:draft'));
+  const panel = await openApp();
+  const chat = await context.newPage();
+  await chat.goto('https://gemini.google.com/app');
+  await expect(panel.locator('#sendToChat')).toHaveText('Add to Gemini');
+  await expect(panel.locator('#openChats')).toBeHidden();
+  // As the panel does for a chat that does not answer (opened before an update): the script goes in again.
+  await worker.evaluate(async () => {
+    const [tab] = await chrome.tabs.query({ url: 'https://gemini.google.com/*' });
+    await chrome.scripting.executeScript({ target: { tabId: tab!.id! }, files: ['content-scripts/chat.js'] });
+  });
+  await expect(chat.locator('qtiq-quiz-buttons')).toHaveCount(1);
+  await panel.locator('#sendToChat').click();
+  await expect(panel.locator('#toast')).toContainText('The prompt is in Gemini');
+  const typed = await chat.locator('#composer').innerText();
+  expect(typed.split('Write a multiple-choice quiz').length - 1).toBe(1);
+  await chat.close();
+  await panel.close();
 });

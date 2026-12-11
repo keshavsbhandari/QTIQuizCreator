@@ -11,6 +11,8 @@ export interface Settings {
   pointsPerQuestion: number;
   allowedAttempts: number;
   shuffleAnswers: boolean;
+  /** How equations go to Canvas: LaTeX for its MathJax, or its equation images. */
+  equations: 'latex' | 'image';
 }
 
 export interface Draft extends PromptFields {
@@ -20,6 +22,10 @@ export interface Draft extends PromptFields {
   snippetLanguage: string;
   /** The prompt as the teacher rewrote it by hand; empty means the one built from the settings. */
   promptEdit: string;
+  /** The saved quiz (see library) this draft's quiz is kept as; empty until it is first saved. */
+  savedId: string;
+  /** False once the teacher said not to keep this quiz in the browser. */
+  keep: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -30,6 +36,7 @@ export const DEFAULT_SETTINGS: Settings = {
   pointsPerQuestion: 1,
   allowedAttempts: 1,
   shuffleAnswers: false,
+  equations: 'latex',
 };
 
 export const DEFAULT_DRAFT: Draft = {
@@ -39,6 +46,8 @@ export const DEFAULT_DRAFT: Draft = {
   snippetCode: 'def average(numbers):\n    """Return the mean of a list."""\n    if not numbers:\n        return 0\n    return sum(numbers) / len(numbers)\n\nprint(average([3, 4, 5]))  # 4.0',
   snippetLanguage: 'auto',
   promptEdit: '',
+  savedId: '',
+  keep: true,
 };
 
 const KEYS = { settings: 'qtiq:settings', draft: 'qtiq:draft', presets: 'qtiq:presets' } as const;
@@ -82,7 +91,7 @@ const ALLOWED = {
   source: ['files', 'topic', 'text'],
   difficulty: ['recall', 'balanced', 'challenging'],
   level: ['intro', 'intermediate', 'advanced'],
-  kinds: ['concepts', 'scenario', 'definitions', 'code-output', 'find-bug', 'complete-code'],
+  kinds: ['concepts', 'scenario', 'definitions', 'math', 'code-output', 'find-bug', 'complete-code'],
 } as const;
 
 /** Keeps a draft saved by an older version, or edited by hand, from breaking step 1. */
@@ -95,7 +104,10 @@ export function cleanDraft(draft: Draft): Draft {
   }
   const kinds = Array.isArray(clean.kinds) ? clean.kinds.filter(k => (ALLOWED.kinds as readonly string[]).includes(k)) : [];
   clean.kinds = kinds.length ? kinds : [...DEFAULT_DRAFT.kinds];
-  for (const key of ['title', 'description', 'topic', 'focus', 'numQuestions', 'numOptions', 'codeLanguage', 'quizLanguage', 'extra', 'promptEdit'] as const) {
+  if (typeof clean.keep !== 'boolean') {
+    clean.keep = true;
+  }
+  for (const key of ['title', 'description', 'topic', 'focus', 'numQuestions', 'numOptions', 'codeLanguage', 'quizLanguage', 'extra', 'promptEdit', 'savedId'] as const) {
     if (typeof clean[key] !== 'string') {
       clean[key] = DEFAULT_DRAFT[key];
     }
@@ -130,3 +142,76 @@ export async function loadPresets(): Promise<Preset[]> {
 }
 
 export const savePresets = (list: Preset[]) => write(KEYS.presets, { list });
+
+// ---- saved quizzes: every quiz made is kept in the browser until the teacher deletes it ----
+
+/** Everything around a quiz: how it was described (step 1), the prompt, and how it exports. */
+export interface SavedSetup {
+  fields: PromptFields & { promptEdit: string };
+  settings: Settings;
+}
+
+export function setupOf(draft: Draft, settings: Settings): SavedSetup {
+  const fields = Object.fromEntries(Object.keys(DEFAULT_PROMPT_FIELDS).map(key => [key, structuredClone(draft[key as keyof PromptFields])]));
+  return { fields: { ...(fields as unknown as PromptFields), promptEdit: draft.promptEdit }, settings: { ...settings } };
+}
+
+/** A setup read back (from storage or a zip), with anything missing or wrong put to the defaults. */
+export function cleanSetup(raw: unknown): SavedSetup | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const { fields, settings } = raw as { fields?: unknown; settings?: unknown };
+  const draft = cleanDraft({ ...DEFAULT_DRAFT, ...(fields && typeof fields === 'object' ? fields : {}) } as Draft);
+  const clean: Settings = { ...DEFAULT_SETTINGS };
+  if (settings && typeof settings === 'object') {
+    for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof Settings)[]) {
+      const value = (settings as Record<string, unknown>)[key];
+      if (typeof value === typeof DEFAULT_SETTINGS[key]) {
+        (clean as unknown as Record<string, unknown>)[key] = value;
+      }
+    }
+  }
+  return setupOf(draft, clean);
+}
+
+export interface SavedQuiz {
+  id: string;
+  title: string;
+  questions: number;
+  /** The quiz JSON, as in step 2. */
+  json: string;
+  /** The export name, if one was set. */
+  name: string;
+  savedAt: number;
+  /** Step 1, the prompt and the export settings, as they were. */
+  setup?: SavedSetup;
+}
+
+const LIBRARY_KEY = 'qtiq:library';
+/** Enough for a term or two; the oldest go first. */
+export const MAX_SAVED = 200;
+
+export async function loadLibrary(): Promise<SavedQuiz[]> {
+  const { list } = await read<{ list: SavedQuiz[] }>(LIBRARY_KEY, { list: [] });
+  return Array.isArray(list) ? list.filter(q => q && typeof q.id === 'string' && typeof q.json === 'string') : [];
+}
+
+export const saveLibrary = (list: SavedQuiz[]) => write(LIBRARY_KEY, { list });
+
+/** The list with this quiz in it (replacing its older copy), newest first. */
+export function withSaved(list: SavedQuiz[], entry: SavedQuiz): SavedQuiz[] {
+  return [entry, ...list.filter(q => q.id !== entry.id)].sort((a, b) => b.savedAt - a.savedAt).slice(0, MAX_SAVED);
+}
+
+export function onLibraryChanged(callback: (list: SavedQuiz[]) => void) {
+  if (!hasChromeStorage()) {
+    return;
+  }
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && LIBRARY_KEY in changes) {
+      const list = (changes[LIBRARY_KEY]?.newValue as { list?: SavedQuiz[] } | undefined)?.list;
+      callback(Array.isArray(list) ? list : []);
+    }
+  });
+}

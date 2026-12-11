@@ -4,7 +4,8 @@
 
 import JSZip from 'jszip';
 import { escapeHtml, escapeXml } from './html';
-import { questionKey } from './quiz';
+import { questionKey, quizToJson, validateQuiz } from './quiz';
+import { equationImageMath, latexMath, type RenderMath } from './math';
 import { formatRichText } from './richtext';
 import type { Quiz, QuizImage, QuizQuestion, RenderCode } from './types';
 
@@ -18,7 +19,15 @@ export interface ExportOptions {
   shuffleAnswers: boolean;
   images?: QuizImage[];
   random?: () => number;
+  /** Anything more to keep in the zip for opening it here again (the quiz's setup). */
+  setup?: unknown;
+  /** Equations as LaTeX for Canvas's MathJax (the default), or as Canvas equation images. */
+  equations?: EquationStyle;
 }
+
+export type EquationStyle = 'latex' | 'image';
+
+export const mathFor = (style: EquationStyle | undefined): RenderMath => (style === 'image' ? equationImageMath : latexMath);
 
 export interface ImageRef {
   src: string;
@@ -105,19 +114,21 @@ export function renderQuestionHtml(
   renderCode: RenderCode,
   defaultLanguage: string,
   images: ImageRef[] = [],
+  renderMath: RenderMath = latexMath,
 ): string {
   const pictures = images
     // Centered under the question: Canvas keeps inline text-align, and the image stays inline so it follows it.
     .map(img => `<p style="text-align:center;"><img src="${escapeHtml(img.src)}" alt="${escapeHtml(img.alt)}" style="max-width:100%;height:auto;"></p>`)
     .join('');
-  return formatRichText(question.question, renderCode, defaultLanguage) + pictures;
+  return formatRichText(question.question, renderCode, defaultLanguage, renderMath) + pictures;
 }
 
 const cdata = (html: string) => `<mattext texttype="text/html"><![CDATA[${html.replace(/]]>/g, ']]]]><![CDATA[>')}]]></mattext>`;
 
 export function buildAssessmentXML(quiz: Quiz, identifier: string, options: ExportOptions, packaged = new Map<number, PackagedImage[]>()): string {
   const { renderCode, defaultLanguage, pointsPerQuestion, allowedAttempts, random } = options;
-  const rich = (text: string) => formatRichText(text, renderCode, defaultLanguage);
+  const math = mathFor(options.equations);
+  const rich = (text: string) => formatRichText(text, renderCode, defaultLanguage, math);
 
   const items = quiz.questions.map((question, index) => {
     const questionId = `${identifier}_qno_${pad(index + 1)}`;
@@ -156,7 +167,7 @@ export function buildAssessmentXML(quiz: Quiz, identifier: string, options: Expo
         </itemmetadata>
         <presentation>
           <material>
-            ${cdata(renderQuestionHtml(question, renderCode, defaultLanguage, images))}
+            ${cdata(renderQuestionHtml(question, renderCode, defaultLanguage, images, math))}
           </material>
           <response_lid ident="response1" rcardinality="Single">
             <render_choice>${choices.map(choice => `
@@ -296,7 +307,17 @@ export async function buildQtiZip(quiz: Quiz, name: string, options: ExportOptio
   const zip = new JSZip();
   zip.file('imsmanifest.xml', buildManifestXML(allImages));
   zip.file('assessment.xml', buildAssessmentXML(quiz, identifier, options, packaged));
-  zip.file('assessment_meta.xml', buildMetaXML(quiz, identifier, options));
+  // The quiz as this app keeps it, so the zip can be opened here again to go on working. It rides in
+  // a comment of the meta file: Canvas ignores comments, and it adds no file of its own to the course.
+  const project: ProjectData = {
+    format: PROJECT_FORMAT,
+    version: 1,
+    name,
+    quiz: JSON.parse(quizToJson(quiz)) as unknown,
+    images: allImages.map(p => ({ path: p.zipPath, questionKey: p.image.questionKey, name: p.image.name, type: p.image.type, alt: p.image.alt })),
+    setup: options.setup,
+  };
+  zip.file('assessment_meta.xml', withProject(buildMetaXML(quiz, identifier, options), project));
   for (const p of allImages) {
     zip.file(p.zipPath, new Uint8Array(await p.image.data.arrayBuffer()));
   }
@@ -307,4 +328,83 @@ export async function buildQtiZip(quiz: Quiz, name: string, options: ExportOptio
 export function unattachedImages(quiz: Quiz | null, images: QuizImage[]): QuizImage[] {
   const keys = new Set((quiz?.questions ?? []).map(questionKey));
   return images.filter(image => !keys.has(image.questionKey));
+}
+
+// ---- the zip as a project: opened again to go on working ----
+
+const PROJECT_FORMAT = 'qtiquiz-project';
+const PROJECT_MARK = 'qtiquiz-project:';
+
+interface ProjectData {
+  format: string;
+  version: number;
+  name: string;
+  quiz: unknown;
+  images: { path: string; questionKey: string; name: string; type: string; alt: string }[];
+  setup?: unknown;
+}
+
+export interface OpenedProject {
+  quiz: Quiz;
+  name: string;
+  images: { questionKey: string; name: string; type: string; alt: string; data: Blob }[];
+  /** The quiz's setup as it was saved, unchecked. */
+  setup: unknown;
+}
+
+function toBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function fromBase64(text: string): string {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+/** Puts the project in a comment right after the XML declaration (base64, so no "--" can end it early). */
+function withProject(xml: string, project: ProjectData): string {
+  const comment = `<!-- ${PROJECT_MARK}${toBase64(JSON.stringify(project))} -->`;
+  return xml.replace(/^(<\?xml[^>]*\?>)/, `$1\n${comment}`);
+}
+
+/** Reads a zip this app downloaded back into a quiz, with its images. */
+export async function openProjectZip(bytes: Uint8Array | ArrayBuffer | Blob): Promise<OpenedProject> {
+  let zip: JSZip;
+  try {
+    zip = await JSZip.loadAsync(bytes);
+  } catch {
+    throw new Error('That file is not a zip.');
+  }
+  const meta = await zip.file('assessment_meta.xml')?.async('string');
+  const found = meta?.match(new RegExp(`<!-- ${PROJECT_MARK}([A-Za-z0-9+/=]+) -->`));
+  if (!found) {
+    throw new Error('This zip was not made by QTIQuiz Creator (or by an older version of it), so it cannot be opened here.');
+  }
+  let project: ProjectData;
+  try {
+    project = JSON.parse(fromBase64(found[1]!)) as ProjectData;
+  } catch {
+    throw new Error('The quiz in this zip could not be read.');
+  }
+  const { quiz, problems } = validateQuiz(project.quiz);
+  if (project.format !== PROJECT_FORMAT || !quiz) {
+    throw new Error(problems[0] ?? 'The quiz in this zip could not be read.');
+  }
+  const images: OpenedProject['images'] = [];
+  for (const image of Array.isArray(project.images) ? project.images : []) {
+    const file = zip.file(image.path);
+    if (file) {
+      images.push({ questionKey: image.questionKey, name: image.name, type: image.type, alt: image.alt, data: new Blob([await file.async('uint8array') as Uint8Array<ArrayBuffer>], { type: image.type }) });
+    }
+  }
+  return { quiz, name: typeof project.name === 'string' ? project.name : quiz.title, images, setup: project.setup ?? null };
 }

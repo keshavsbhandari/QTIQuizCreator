@@ -48,6 +48,13 @@ test.beforeAll(async () => {
       localStorage.setItem('qtiq:write-view', 'form');
     }
   });
+  // A new tab starts a new quiz; the tests carry work from page to page, so they say they have started
+  // (one test leaves this out with ?fresh).
+  await context.addInitScript(() => {
+    if (location.protocol === 'chrome-extension:' && !location.search.includes('fresh')) {
+      sessionStorage.setItem('qtiq:tab-started', '1');
+    }
+  });
   // The install opens the app in a tab, with its tour; it would take quizzes meant for the tests' pages.
   const welcome = context.pages().find(p => p.url().includes('options.html'))
     ?? (await context.waitForEvent('page', { timeout: 5000 }).catch(() => null));
@@ -63,10 +70,11 @@ test.afterAll(async () => {
 
 /** Pastes into step 2. Wide, the paste box is in Build, which a shown quiz folds under Preview. */
 async function paste(page: Page, json: string) {
-  if (((await page.locator('#panelBuild').getAttribute('class')) ?? '').includes('folded')) {
-    await page.click('#foldBuild');
-  }
-  await page.fill('#json', json);
+  // As if pasted onto step 2 (whose JSON box is tucked away), without racing the cards as they slide.
+  await page.locator('#json').evaluate((box, text) => {
+    (box as HTMLTextAreaElement).value = text;
+    box.dispatchEvent(new Event('input'));
+  }, json);
 }
 
 /** Wide, brings a card of the deck on top. */
@@ -293,7 +301,7 @@ test('opens ChatGPT and Claude with the prompt written in', async () => {
 
 test('shows problems for a broken quiz and blocks export', async () => {
   const page = await openApp();
-  await page.fill('#json', JSON.stringify({ title: 'x', questions: [{ question: 'q', options: [['a', '', ''], ['b', '', '']] }] }));
+  await paste(page, JSON.stringify({ title: 'x', questions: [{ question: 'q', options: [['a', '', ''], ['b', '', '']] }] }));
   await expect(page.locator('#status.bad')).toContainText('Question 1: mark exactly 1 correct option');
   await expect(page.locator('#download')).toBeDisabled();
   await page.close();
@@ -301,7 +309,7 @@ test('shows problems for a broken quiz and blocks export', async () => {
 
 test('colors code inline, follows the chosen theme and line numbers, and exports images', async () => {
   const page = await openApp();
-  await page.fill('#json', 'Here is the quiz:\n```json\n' + JSON.stringify(QUIZ, null, 2) + '\n```');
+  await paste(page, 'Here is the quiz:\n```json\n' + JSON.stringify(QUIZ, null, 2) + '\n```');
   await expect(page.locator('#status.ok')).toContainText('2 questions');
   const questions = page.locator('#questions > li');
   await expect(questions).toHaveCount(2);
@@ -335,6 +343,8 @@ test('colors code inline, follows the chosen theme and line numbers, and exports
   // Attach an image to question 1 and describe it.
   const chooser = page.waitForEvent('filechooser');
   await questions.nth(0).getByRole('button', { name: 'Add image' }).click();
+  // Outside a chat, Upload is the way in (the chat ones have their own tests).
+  await questions.nth(0).getByRole('button', { name: 'Upload a picture' }).click();
   await (await chooser).setFiles({ name: 'loop trace.png', mimeType: 'image/png', buffer: PNG });
   await expect(questions.nth(0).locator('.image')).toHaveCount(1);
   await questions.nth(0).locator('.image input').fill('Trace table of the loop');
@@ -379,7 +389,7 @@ test('colors code inline, follows the chosen theme and line numbers, and exports
   await expect(page.locator('#questions > li').nth(0).locator('.image input')).toHaveValue('Trace table of the loop');
 
   // Changing the question text detaches its image, and the page says so.
-  await page.fill('#json', JSON.stringify({ ...QUIZ, questions: [{ ...QUIZ.questions[0]!, question: 'Edited question' }, QUIZ.questions[1]!] }));
+  await paste(page, JSON.stringify({ ...QUIZ, questions: [{ ...QUIZ.questions[0]!, question: 'Edited question' }, QUIZ.questions[1]!] }));
   await expect(page.locator('#orphans')).toContainText('1 image belongs to a question that is no longer in this quiz');
   await page.getByRole('button', { name: 'Remove them' }).click();
   await expect(page.locator('#orphans')).toBeHidden();
@@ -426,10 +436,9 @@ test('page is light by default and the theme button switches to dark', async () 
   await page.close();
 });
 
-test('wide, the cards are a deck: Preview slides over Build with a quiz, and strips drag to reorder', async () => {
+test('wide, the cards are a deck: Preview slides over Build, leaving only its strip, and a click swaps them', async () => {
   const page = await openApp();
   await page.setViewportSize({ width: 1280, height: 860 });
-  await page.evaluate(() => localStorage.removeItem('qtiq:deck-order'));
   await page.reload();
   await page.waitForSelector('body[data-ready="true"]');
   await paste(page, '');
@@ -450,47 +459,32 @@ test('wide, the cards are a deck: Preview slides over Build with a quiz, and str
   await page.click('#foldPreview', { force: true });
   await expect(preview).toHaveClass(folded);
 
-  // A quiz: Preview slides over Build from the right. Build is still there underneath, its strip and
-  // its left edge showing, but cannot be used until it is brought forward. Download is right there.
+  // A quiz: Preview slides over Build from the right, covering all of it but its strip, which brings
+  // it back. Download is right there.
   await paste(page, JSON.stringify(QUIZ));
   await expect(preview).not.toHaveClass(folded);
   await expect(build).toHaveClass(folded);
   await expect(preview).toHaveCSS('z-index', '2');
   await settled();
   const over = await box('#panelPreview');
-  expect(over.x).toBeGreaterThan(200);
-  expect(over.x).toBeLessThan(400);
+  const buildStrip = await box('#foldBuild');
+  expect(over.x).toBeGreaterThanOrEqual(buildStrip.x + buildStrip.width);
+  expect(over.x).toBeLessThan(buildStrip.x + buildStrip.width + 24);
+  await expect(page.locator('#buildBody')).toHaveCSS('visibility', 'hidden');
   expect((await box('#panelBuild')).width).toBeGreaterThan(1000);
   await expect(page.locator('#buildBody')).toHaveJSProperty('inert', true);
   const downloading = page.waitForEvent('download');
   await page.click('#previewDownload');
   expect((await downloading).suggestedFilename()).toMatch(/\.zip$/);
 
-  // A click on what shows of Build brings it forward; Preview slides back to its strip.
-  await page.mouse.click(over.x - 60, over.y + 300);
+  // A click on Build's strip brings it forward; Preview slides back to its strip. No dragging.
+  await page.click('#foldBuild');
   await expect(build).not.toHaveClass(folded);
   await expect(preview).toHaveClass(folded);
+  await expect(page.locator('#buildBody')).toHaveCSS('visibility', 'visible');
   await page.click('#foldPreview');
   await expect(preview).not.toHaveClass(folded);
-
-  // Drag Preview's strip left, past Build: Preview is first in the deck, and stays so after a reload.
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await settled();
-  const strip = await box('#foldPreview');
-  await page.mouse.move(strip.x + 20, strip.y + 150);
-  await page.mouse.down();
-  await page.mouse.move(30, strip.y + 160, { steps: 8 });
-  await page.mouse.up();
-  await expect(preview).not.toHaveClass(folded); // A drag is not a click.
-  await expect(page.locator('#toast')).toContainText('Preview is now first');
-  await expect(preview).toHaveClass(/deck-back/);
-  await expect(build).toHaveClass(/deck-front/);
-  await settled();
-  expect((await box('#panelBuild')).x).toBeGreaterThan(1150); // Build, now on top, slid away to its strip.
-  await page.reload();
-  await page.waitForSelector('body[data-ready="true"]');
-  await expect(build).toHaveClass(/deck-front/);
-  await expect(build).toHaveCSS('z-index', '2');
+  await expect(build).toHaveClass(folded);
 
   // Narrower: the cards stack and fold in place, never both.
   await page.setViewportSize({ width: 900, height: 860 });
@@ -499,7 +493,171 @@ test('wide, the cards are a deck: Preview slides over Build with a quiz, and str
   await page.click('#foldPreview');
   await expect(preview).toHaveClass(folded);
   await expect(build).not.toHaveClass(folded);
-  await page.evaluate(() => localStorage.removeItem('qtiq:deck-order'));
+  await page.close();
+});
+
+test('a question can be deleted, and Undo edit brings it back', async () => {
+  const page = await openApp();
+  await paste(page, JSON.stringify(QUIZ));
+  await show(page, 'Preview');
+  const items = page.locator('#questions > li');
+  const n = await items.count();
+  const quiz = JSON.parse(JSON.stringify(QUIZ)) as { questions: { question: string }[] };
+  const second = quiz.questions[1]!.question;
+  await page.getByRole('button', { name: 'Delete question 2' }).click();
+  await expect(items).toHaveCount(n - 1);
+  await expect(page.locator('#toast')).toContainText('Deleted question 2');
+  await expect(page.locator('#questions')).not.toContainText(second.replace(/`/g, ''));
+  await page.click('#undoEdit');
+  await expect(items).toHaveCount(n);
+  await expect(items.nth(1)).toContainText(second.replace(/`/g, ''));
+  await page.close();
+});
+
+test('a new question can be asked for between two, and lands there', async () => {
+  const page = await openApp();
+  await paste(page, JSON.stringify(QUIZ));
+  await show(page, 'Preview');
+  const items = page.locator('#questions > li');
+  const n = await items.count();
+  // Shown when pointed at; with no chat open, the request is copied.
+  const between = page.getByRole('button', { name: 'Add a question after question 1' });
+  await expect(between).toHaveCSS('opacity', '0');
+  await items.nth(1).hover({ position: { x: 100, y: 2 } });
+  await between.hover();
+  await expect(between).toHaveCSS('opacity', '1');
+  await between.click();
+  await expect(page.locator('#toast')).toContainText('The request is copied');
+  const request = await page.evaluate(() => navigator.clipboard.readText());
+  expect(request).toContain('to go after question 1');
+  expect(request).toContain('"add_after": 1');
+  expect(request.trimEnd()).toMatch(/What the new question should be about:$/);
+  await expect(between).toHaveClass(/waiting/);
+
+  // The answer, pasted in step 2: the new question goes second, the rest stay as they were.
+  await show(page, 'Build');
+  await paste(page, JSON.stringify({ update: true, add_after: 1, title: 'Loops & lists', questions: [
+    { question: 'What does break do in a loop?', options: [['Leaves the loop', '*', 'Right.'], ['Skips one turn', '', 'That is continue.'], ['Restarts it', '', 'No.']] },
+  ] }));
+  await expect(page.locator('#toast')).toContainText('Added question 2');
+  await expect(items).toHaveCount(n + 1);
+  await expect(items.nth(1)).toContainText('What does break do in a loop?');
+  expect(JSON.parse(await page.inputValue('#json')).questions).toHaveLength(n + 1);
+  await page.close();
+});
+
+test('quizzes are kept in Saved: open, new, download, open the zip again, delete', async () => {
+  const page = await openApp();
+  await paste(page, JSON.stringify(QUIZ));
+  await show(page, 'Preview');
+  // Kept by default, and it says so; with it, everything around it: step 1, the export settings.
+  await expect(page.locator('#savedText')).toHaveText(/Saved in this browser/);
+  await show(page, 'Build');
+  await page.fill('#title', 'Week 3: loops');
+  await page.fill('#pointsPerQuestion', '3');
+  await page.waitForTimeout(900);
+  await page.click('.view-tab[data-view="saved"]');
+  const list = page.locator('#savedList > li');
+  await expect(list.filter({ hasText: QUIZ.title })).toHaveCount(1);
+  await expect(list.filter({ hasText: QUIZ.title })).toContainText('open now');
+
+  // New quiz: empty, and the old one is still in Saved.
+  await page.click('#newQuiz2');
+  await expect(page.locator('#toast')).toContainText('Your last one is in Saved');
+  expect(await page.inputValue('#json')).toBe('');
+  expect(await page.inputValue('#title')).toBe('');
+  await page.click('.view-tab[data-view="saved"]');
+  const entry = list.filter({ hasText: QUIZ.title });
+  await expect(entry).not.toContainText('open now');
+
+  // Download it, then open that zip: the quiz comes back, as its own saved copy.
+  const downloading = page.waitForEvent('download');
+  await entry.getByRole('button', { name: `Download ${QUIZ.title}` }).click();
+  const zipPath = await (await downloading).path();
+  await page.setInputFiles('#zipFile', zipPath);
+  await expect(page.locator('#toast')).toContainText('is open');
+  expect(JSON.parse(await page.inputValue('#json')).title).toBe(QUIZ.title);
+  await expect(page.locator('#questions > li')).toHaveCount(QUIZ.questions.length);
+  await page.click('.view-tab[data-view="saved"]');
+  await expect(list.filter({ hasText: QUIZ.title })).toHaveCount(2);
+
+  // A zip from elsewhere is refused, and says why.
+  await page.setInputFiles('#zipFile', { name: 'other.zip', mimeType: 'application/zip', buffer: Buffer.from('not a zip') });
+  await expect(page.locator('#toast')).toContainText('not a zip');
+
+  // The zip brought step 1 and the export settings back too.
+  await expect(page.locator('#title')).toHaveValue('Week 3: loops');
+  await expect(page.locator('#pointsPerQuestion')).toHaveValue('3');
+
+  // Open the first copy again, then delete the other: two clicks, as there is no undo.
+  await list.filter({ hasText: QUIZ.title }).filter({ hasNotText: 'open now' }).getByRole('button', { name: `Open ${QUIZ.title}` }).click();
+  await page.click('.view-tab[data-view="saved"]');
+  const other = list.filter({ hasText: QUIZ.title }).filter({ hasNotText: 'open now' });
+  await other.getByRole('button', { name: `Delete ${QUIZ.title}` }).click();
+  await expect(other.getByRole('button', { name: `Delete ${QUIZ.title}` })).toHaveText('Delete for good?');
+  await other.getByRole('button', { name: `Delete ${QUIZ.title}` }).click();
+  await expect(list.filter({ hasText: QUIZ.title })).toHaveCount(1);
+
+  // Don't keep: it leaves Saved.
+  await page.click('.view-tab[data-view="quiz"]');
+  await page.click('#savedKeep');
+  await expect(page.locator('#savedText')).toHaveText('Not kept in this browser.');
+  await page.click('.view-tab[data-view="saved"]');
+  await expect(list.filter({ hasText: QUIZ.title })).toHaveCount(0);
+  await page.click('.view-tab[data-view="quiz"]');
+  await page.click('#savedKeep');
+  await page.evaluate(() => chrome.storage.local.set({ 'qtiq:settings': { pointsPerQuestion: 1 } }));
+  await page.close();
+});
+
+test('a new tab starts a new quiz; a reload, or the panel handing its work to a tab, does not', async () => {
+  const page = await openApp();
+  await paste(page, JSON.stringify(QUIZ));
+  await page.waitForTimeout(900); // Saved after a pause.
+  await page.close();
+  const fresh = await context.newPage();
+  await fresh.goto(`chrome-extension://${extId}/options.html?fresh`);
+  await expect(fresh.locator('body[data-ready="true"]')).toBeVisible();
+  await expect(fresh.locator('#toast')).toContainText('A new quiz');
+  expect(await fresh.inputValue('#json')).toBe('');
+  await fresh.click('.view-tab[data-view="saved"]');
+  await expect(fresh.locator('#savedList > li').filter({ hasText: QUIZ.title }).first()).toBeVisible();
+  // Work in it, then reload: still there.
+  await fresh.click('.view-tab[data-view="quiz"]');
+  await paste(fresh, JSON.stringify(QUIZ));
+  await fresh.waitForTimeout(400);
+  await fresh.reload();
+  await expect(fresh.locator('body[data-ready="true"]')).toBeVisible();
+  expect(await fresh.inputValue('#json')).not.toBe('');
+  // The panel's "open in a tab" carries the work over.
+  const carried = await context.newPage();
+  await carried.goto(`chrome-extension://${extId}/options.html?continue&fresh`);
+  await expect(carried.locator('body[data-ready="true"]')).toBeVisible();
+  expect(await carried.inputValue('#json')).not.toBe('');
+  await carried.close();
+  await fresh.close();
+});
+
+test('step 2: the answer is pasted onto a zone; the JSON is tucked away', async () => {
+  const page = await openApp();
+  await expect(page.locator('#json')).toBeHidden();
+  await expect(page.locator('#jsonMore')).not.toHaveAttribute('open', '');
+  const zone = page.getByRole('group', { name: "Paste the AI's answer here" });
+  await expect(zone).toBeVisible();
+  // A paste onto the zone brings the quiz in, extra text around it and all.
+  await zone.evaluate((element, text) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, 'Here is your quiz:\n```json\n' + JSON.stringify(QUIZ) + '\n```');
+  await expect(page.locator('#status')).toContainText('Ready');
+  // The button reads the clipboard.
+  await page.evaluate(text => navigator.clipboard.writeText(text), JSON.stringify({ ...QUIZ, title: 'From the clipboard' }));
+  await page.getByRole('button', { name: "Paste the AI's answer" }).click();
+  await expect(page.locator('#status')).toContainText('From the clipboard');
+  // The JSON is there for those who want it.
+  await page.click('#jsonMore > summary');
+  await expect(page.locator('#json')).toBeVisible();
   await page.close();
 });
 
@@ -599,6 +757,11 @@ test('the tour runs on first open with ?tour, from Help any time, and once skipp
   await expect(card).toContainText('Welcome');
   await page.keyboard.press('Escape');
   await expect(card).toHaveCount(0);
+  // The Tour tab runs it too.
+  await page.getByRole('button', { name: 'Tour', exact: true }).click();
+  await expect(card).toContainText('Welcome');
+  await page.keyboard.press('Escape');
+  await expect(card).toHaveCount(0);
 
   // Support: why it exists, and the tip codes, shipped with the extension.
   await page.click('.view-tab[data-view="support"]');
@@ -680,12 +843,14 @@ test('the preview can be edited: questions, answers, the correct one, title; and
 });
 
 test('an image stays with its question when the question is edited', async () => {
+
   const page = await openApp();
   await page.setViewportSize({ width: 1280, height: 900 });
   await paste(page, JSON.stringify(QUIZ));
   await show(page, 'Preview'); // The same quiz as before: it does not come on top by itself.
   const chooser = page.waitForEvent('filechooser');
   await page.locator('#questions > li').nth(1).getByRole('button', { name: 'Add image' }).click();
+  await page.locator('#questions > li').nth(1).getByRole('button', { name: 'Upload a picture' }).click();
   await (await chooser).setFiles({ name: 'loop.png', mimeType: 'image/png', buffer: PNG });
   await expect(page.locator('#questions > li').nth(1).locator('.image')).toHaveCount(1);
 
@@ -704,3 +869,77 @@ test('an image stays with its question when the question is edited', async () =>
   await page.close();
 });
 
+
+test('equations and tables: drawn in the preview, written for Canvas, and inserted from the editor', async () => {
+  const page = await openApp();
+  const math = {
+    title: 'Algebra',
+    description: 'Linear equations',
+    questions: [
+      {
+        question: 'Solve the system:\n$$\\begin{cases}\nx + y = 5 \\\\\n2x - y = 1\n\\end{cases}$$\nWhat is \\(x\\)?',
+        options: [['\\(x = 2\\)', '*', 'Add the two lines: \\(3x = 6\\).'], ['\\(x = 3\\)', '', 'Check the second line.']],
+      },
+      {
+        question: 'Which rule fits the table?\n| x | f(x) |\n|:-:|--:|\n| 1 | 3 |\n| 2 | 5 |',
+        options: [['\\(f(x) = 2x + 1\\)', '*', ''], ['\\(f(x) = x + 2\\)', '', '']],
+      },
+    ],
+  };
+  await paste(page, JSON.stringify(math, null, 2));
+  await show(page, 'Preview');
+  const questions = page.locator('#questions > li');
+  await expect(questions).toHaveCount(2);
+  // Drawn with KaTeX: the system on its own line, inline math in the answers.
+  await expect(questions.nth(0).locator('.canvas-html .math.display .katex-display')).toHaveCount(1);
+  await expect(questions.nth(0).locator('.answer .katex')).toHaveCount(3); // Two answers and a feedback.
+  // No LaTeX left as text (outside what KaTeX drew, which keeps it for screen readers).
+  const leftover = await questions.nth(0).locator('.canvas-html').first().evaluate(box => {
+    const copy = box.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll('.katex').forEach(k => k.remove());
+    return copy.textContent;
+  });
+  expect(leftover).toBe('Solve the system:What is ?');
+  // The table, with its columns lined up as asked.
+  const table = questions.nth(1).locator('.canvas-html table').first();
+  await expect(table.locator('th')).toHaveText(['x', 'f(x)']);
+  await expect(table.locator('tbody tr')).toHaveCount(2);
+  await expect(table.locator('td').nth(1)).toHaveAttribute('style', /text-align:right/);
+
+  // The export: LaTeX that Canvas's MathJax draws, or Canvas equation images.
+  await show(page, 'Build');
+  await expect(page.locator('#equationsField')).toBeVisible();
+  const assessment = async () => {
+    const downloading = page.waitForEvent('download');
+    await page.click('#download');
+    const zip = await JSZip.loadAsync(readFileSync((await (await downloading).path())!));
+    return zip.file('assessment.xml')!.async('string');
+  };
+  const latex = await assessment();
+  expect(latex).toContain('$$\\begin{cases}\nx + y = 5 \\\\\n2x - y = 1\n\\end{cases}$$');
+  expect(latex).toContain('\\(x = 2\\)');
+  expect(latex).toMatch(/<table style="[^"]*"><thead>/);
+  await page.selectOption('#equations', 'image');
+  const pictures = await assessment();
+  expect(pictures).toContain('<img class="equation_image" title="x = 2" src="/equation_images/x%2520%253D%25202?scale=1"');
+  expect(pictures).not.toContain('\\(x = 2\\)');
+  await page.selectOption('#equations', 'latex');
+
+  // Editing: Insert puts an equation where the cursor was, and the question shows how it will look.
+  await show(page, 'Preview');
+  await page.getByRole('button', { name: 'Edit question 2' }).click();
+  const text = page.getByLabel('Question 2 text');
+  await text.evaluate(area => (area as HTMLTextAreaElement).setSelectionRange(0, 0));
+  await page.getByLabel('Insert an equation or a table').selectOption({ label: 'With conditions' });
+  await expect(text).toHaveValue(/^\$\$f\(x\) = \\begin\{cases\}[\s\S]*\\end\{cases\}\$\$\nWhich rule/);
+  await expect(page.locator('.edit-look .katex-display')).toHaveCount(1);
+  await expect(page.locator('.edit-look table')).toHaveCount(1);
+  // Into an answer, the last field typed in.
+  const answer = page.getByRole('textbox', { name: 'Answer B', exact: true });
+  await answer.click();
+  await answer.press('End');
+  await page.getByLabel('Insert an equation or a table').selectOption({ label: 'Inline equation' });
+  await expect(answer).toHaveValue('\\(f(x) = x + 2\\)\\( x^2 + 1 \\)');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.close();
+});

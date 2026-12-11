@@ -1,3 +1,4 @@
+import { fixLatexDeep, repairJsonBackslashes } from './math';
 import type { Quiz } from './types';
 
 /** The JSON format the AI is asked for; shown in the prompt and the help. */
@@ -22,20 +23,22 @@ export function parseQuizJSON(raw: string): unknown {
   if (fenced?.[1] !== undefined) {
     text = fenced[1].trim();
   }
-  try {
-    return JSON.parse(text);
-  } catch (error) {
-    const start = text.indexOf('{');
-    const end = text.lastIndexOf('}');
-    if (start !== -1 && end > start) {
-      try {
-        return JSON.parse(text.slice(start, end + 1));
-      } catch {
-        // report the original error below
-      }
-    }
-    throw new Error(`This is not valid JSON: ${(error as Error).message}`);
+  // LaTeX the AI did not escape (\frac read as a form feed, \( as no escape at all) is put back.
+  const attempts = [text];
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start !== -1 && end > start && (start > 0 || end < text.length - 1)) {
+    attempts.push(text.slice(start, end + 1));
   }
+  let first: Error | null = null;
+  for (const attempt of [...attempts, ...attempts.map(repairJsonBackslashes)]) {
+    try {
+      return fixLatexDeep(JSON.parse(attempt));
+    } catch (error) {
+      first ??= error as Error;
+    }
+  }
+  throw new Error(`This is not valid JSON: ${first!.message}`);
 }
 
 export interface Validation {

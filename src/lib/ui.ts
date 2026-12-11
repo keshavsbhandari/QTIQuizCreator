@@ -1,5 +1,6 @@
 // Page helpers shared by the full page and the side panel.
 
+import { typesetMath } from './katex-math';
 import { buildQtiZip, renderQuestionHtml, toFileName } from './qti';
 import { formatRichText } from './richtext';
 import type { Settings } from './storage';
@@ -88,16 +89,19 @@ export function questionCard(
   const body = el('div', { className: 'canvas-html' });
   // The same HTML the export writes, except images point at local copies.
   body.innerHTML = renderQuestionHtml(question, render, language, images);
+  typesetMath(body);
 
   const answers = el('ul', { className: 'answers' });
   for (const [text, marker, feedback] of question.options) {
     const item = el('li', { className: marker === '*' ? 'answer correct' : 'answer' });
     const content = el('div', { className: 'canvas-html' });
     content.innerHTML = formatRichText(text, render, language);
+    typesetMath(content);
     item.append(content);
     if (feedback.trim()) {
       const fb = el('div', { className: 'feedback canvas-html' });
       fb.innerHTML = formatRichText(feedback, render, language);
+      typesetMath(fb);
       item.append(fb);
     }
     if (marker === '*') {
@@ -119,14 +123,16 @@ export function exportSummary(quiz: Quiz, name: string, pointsPerQuestion: numbe
 }
 
 /** Builds the QTI zip and saves it through the browser's download. */
-export async function downloadQuizZip(quiz: Quiz, name: string, settings: Settings, render: RenderCode, images: QuizImage[] = []) {
+export async function downloadQuizZip(quiz: Quiz, name: string, settings: Settings, render: RenderCode, images: QuizImage[] = [], setup?: unknown) {
   const bytes = await buildQtiZip(quiz, name, {
     renderCode: render,
     defaultLanguage: settings.defaultLanguage,
     pointsPerQuestion: settings.pointsPerQuestion,
     allowedAttempts: settings.allowedAttempts,
     shuffleAnswers: settings.shuffleAnswers,
+    equations: settings.equations,
     images,
+    setup,
   });
   const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
   const link = el('a', { href: url, download: `${toFileName(name)}.zip` });

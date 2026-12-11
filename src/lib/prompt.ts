@@ -1,11 +1,14 @@
 // The prompt for ChatGPT, Claude or Gemini, built from the teacher's choices in step 1.
 
+import { hasMath } from './math';
 import type { Quiz } from './types';
+
+const quizHasMath = (quiz: Quiz) => quiz.questions.some(q => hasMath(q.question) || q.options.some(o => hasMath(o[0]) || hasMath(o[2])));
 
 export type Source = 'files' | 'topic' | 'text';
 export type Difficulty = 'recall' | 'balanced' | 'challenging';
 export type Level = 'intro' | 'intermediate' | 'advanced';
-export type QuestionKind = 'concepts' | 'scenario' | 'definitions' | 'code-output' | 'find-bug' | 'complete-code';
+export type QuestionKind = 'concepts' | 'scenario' | 'definitions' | 'math' | 'code-output' | 'find-bug' | 'complete-code';
 
 export interface PromptFields {
   title: string;
@@ -93,12 +96,38 @@ function kindLines(kinds: QuestionKind[], language: string): string[] {
     concepts: 'Concept questions: test understanding of ideas and why they work, not memorized wording.',
     scenario: 'Application questions: put an idea into a short, realistic scenario and ask what happens or what to do.',
     definitions: 'Definition questions: test key terms and what they mean.',
+    math: 'Math problems: a short calculation or equation to solve. Work it out step by step before writing the options, and base the wrong answers on common slips (a sign error, the order of operations, a dropped term).',
     'code-output': `Code-tracing questions: show a short ${lang} snippet (at most 12 lines) and ask what it prints or returns. Base the wrong answers on common tracing mistakes.`,
     'find-bug': `Debugging questions: show a short ${lang} snippet with exactly one bug and ask which change fixes it.`,
     'complete-code': `Completion questions: show ${lang} code with a blank (____) and ask which option completes it correctly.`,
   };
   const chosen = kinds.length ? kinds : DEFAULT_PROMPT_FIELDS.kinds;
   return chosen.map(kind => `- ${lines[kind]}`);
+}
+
+/**
+ * Rules every request to the chat shares, after its own first ones: JSON that parses, plain text (chat
+ * sites add bold, lists and search citations that Canvas would show as is), math as LaTeX and tables.
+ * The ways to lay out several lines of math go in only when the quiz has math (see wantsMath): they
+ * are long, and the prompt has to fit in a link. Examples read as in the text; JSON doubles each backslash.
+ */
+export function formatRules(first: number, fullMath = true): string {
+  let i = first;
+  const rules = [
+    'The JSON must parse: straight double quotes, \\" for a double quote inside text, no comments and no trailing commas.',
+    'Text is plain sentences: no **bold**, headings, bullet lists, links, citations or source markers such as [1].',
+    String.raw`Write all math as LaTeX, even one variable or exponent in a sentence: \( … \) inside a sentence, $$ … $$ for an equation on its own line. Never plain text or Unicode (not x², √x or f′(x), but \(x^2\), \(\sqrt{x}\), \(f'(x)\)), never a single $; chemical formulas such as H₂O may stay text. In the JSON every backslash is doubled: "\\(x^2\\)".`,
+    ...(fullMath ? [String.raw`Several lines of math go in one $$ … $$ block, each line ending with \\: \begin{aligned} with & before each = to line them up at the = sign; \begin{array}{l}, {c} or {r} for lines on the left, centered or on the right; \begin{cases} for a system of equations, or a function with conditions, e.g. f(x) = \begin{cases} x^2 & \text{if } x \ge 0 \\ -x & \text{if } x < 0 \end{cases}.`] : []),
+    'Data goes in a Markdown table: a header row, then a |---|---| row, then one row per line.',
+  ];
+  return rules.map(rule => `${i++}. ${rule}`).join('\n');
+}
+
+const MATH_WORDS = /\b(math|algebra|equation|calculus|derivative|integral|geometry|trigonometr|statistic|probabilit|matri(x|ces)|vector|physics|formula|polynomial|logarithm|calculation|quadratic)/i;
+
+/** Whether the quiz will have math worth the full LaTeX rules: Math problems is ticked, or the subject says so. */
+export function wantsMath(fields: Pick<PromptFields, 'kinds' | 'title' | 'description' | 'topic' | 'focus' | 'extra'>): boolean {
+  return fields.kinds.includes('math') || MATH_WORDS.test([fields.title, fields.description, fields.topic, fields.focus, fields.extra].join(' '));
 }
 
 function clampCount(value: string, fallback: number, min: number, max: number): number {
@@ -176,10 +205,11 @@ ${grounding}
 - Each question has exactly one answer that is clearly correct; check every question before you reply.
 - Wrong options are plausible and based on common misconceptions, not jokes.
 - Keep the options of a question about the same length and style, so the longest one is not a giveaway.
-- Spread the correct option across positions; do not always put it first.
 - No "all of the above", "none of the above" or trick wording. Avoid negative questions; if you must use one, write NOT in capitals.
 - Feedback teaches: say why the option is right, or what mistake leads to it.
-- Do not repeat a question or test the same fact twice.${hasCode ? `
+- Do not repeat a question or test the same fact twice.
+- Each question stands on its own: students see only the question, not your material, slides, pages or figures, so do not refer to them.
+- Write all ${questions} questions in full, with no placeholders and nothing left out.${hasCode ? `
 - For code questions, work out what the code really does, line by line, before writing the options. Make sure no wrong option is also true, and that the code runs as shown except for an intended bug.` : ''}`);
 
   parts.push(`Reply with only the JSON inside one \`\`\`json code block in the chat itself, not in a canvas or artifact (so the code keeps its indentation when copied), in exactly this format:
@@ -198,7 +228,8 @@ ${exampleOptions}
 
 Rules for the JSON:
 1. Each option is [text, marker, feedback]. The correct option's marker is "*"; the others are "".
-2. Put code in a fenced block with its language, e.g. \`\`\`${hasCode ? fields.codeLanguage || 'python' : 'python'} ... \`\`\`, and short code in \`backticks\`. Write \\n for line breaks inside JSON strings.`);
+2. Put code in a fenced block with its language, e.g. \`\`\`${hasCode ? fields.codeLanguage || 'python' : 'python'} ... \`\`\`, and short code in \`backticks\`. Write \\n for line breaks inside JSON strings.
+${formatRules(3, wantsMath(fields))}`);
 
   return parts.join('\n\n');
 }
@@ -262,6 +293,72 @@ export function buildRedoPrompt(quiz: Quiz, indexes: number[], note: string, cod
 Rules for the JSON:
 1. Each option is [text, marker, feedback]. The correct option's marker is "*"; the others are "".
 2. Put code in a fenced block with its language, e.g. \`\`\`${codeLanguage || 'python'} ... \`\`\`, and short code in \`backticks\`. Write \\n for line breaks inside JSON strings.
-3. "number" is the number of the question it replaces.`);
+3. "number" is the number of the question it replaces.
+${formatRules(4, quizHasMath(quiz))}`);
   return parts.join('\n\n');
+}
+
+/**
+ * Asks the chat for one new question, to go into the quiz at a given place. The request ends with
+ * the line the teacher completes: what the new question should be about.
+ */
+export function buildAddPrompt(quiz: Quiz, after: number, codeLanguage = 'python'): string {
+  const where = after <= 0 ? 'at the start' : after >= quiz.questions.length ? 'at the end' : `after question ${after}`;
+  const optionCount = quiz.questions[0]?.options.length ?? 4;
+  const existing = quiz.questions.map((q, i) => `${i + 1}. ${q.question.split('\n')[0]!.slice(0, 140)}`);
+  const language = codeLanguage && codeLanguage !== 'auto' ? ` If it has code, mark the code block as \`\`\`${codeLanguage}.` : '';
+  return `Please write one new question for the quiz "${quiz.title}", to go ${where}. Match the other questions: the same level, ${optionCount} options, exactly one correct answer, and feedback for every option that teaches.${language}
+
+The quiz so far (do not repeat these):
+${existing.join('\n')}
+
+Reply with only the JSON inside one \`\`\`json code block in the chat itself, not in a canvas or artifact, in exactly this format:
+{
+  "update": true,
+  "add_after": ${Math.max(0, Math.min(after, quiz.questions.length))},
+  "title": ${JSON.stringify(quiz.title)},
+  "questions": [
+    {
+      "question": "Question text",
+      "options": [
+        ["Option text", "*", "Why it is right"],
+        ["Option text", "", "Why it is wrong"]
+      ]
+    }
+  ]
+}
+
+Rules for the JSON:
+1. Each option is [text, marker, feedback]. The correct option's marker is "*"; the others are "".
+2. Put code in a fenced block with its language, and short code in \`backticks\`. Write \\n for line breaks inside JSON strings.
+${formatRules(3, quizHasMath(quiz))}
+
+What the new question should be about: `;
+}
+
+/**
+ * Asks the chat for a picture (ChatGPT, Gemini) or an SVG diagram (any chat) for one question. The
+ * question and its answers go along for context; the request ends with the line the teacher
+ * completes: what it should show.
+ */
+export function buildImagePrompt(quiz: Quiz, index: number, kind: 'picture' | 'diagram'): string {
+  const question = quiz.questions[index]!;
+  const answers = question.options.map(option => `- ${option[0].replace(/\s+/g, ' ').trim().slice(0, 200)}`).join('\n');
+  const context = `The question (${quiz.title ? `from the quiz "${quiz.title}", ` : ''}number ${index + 1}):
+${question.question.trim()}
+
+Its answers (do not show which one is right):
+${answers}`;
+  if (kind === 'picture') {
+    return `Please make one picture for this quiz question. It should help students picture the question without giving away the answer: no answer, no option letters, and text only where a label is needed. A wide (landscape) picture, clear on a white page.
+
+${context}
+
+What the picture should show: `;
+  }
+  return `Please draw one diagram for this quiz question, as SVG in one \`\`\`svg code block in the chat itself, not in a canvas or artifact. Give the <svg> a viewBox, a width of 600 to 900 and a white background; use dark lines and labels of at least 16px; put a short description of the diagram in a <title>. No scripts, outside images or web fonts. It must not give away the answer.
+
+${context}
+
+What the diagram should show: `;
 }

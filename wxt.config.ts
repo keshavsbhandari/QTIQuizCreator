@@ -10,8 +10,12 @@ export default defineConfig({
     // from the toolbar icon, the shortcut, or "View questions" on a chat reply. The chat sites are the
     // ones the content script already runs on; the host permission lets the shortcut see that the tab
     // in front is one of them. The extension talks to no server.
-    permissions: ['storage', 'sidePanel'],
+    // scripting: a chat tab opened before the extension was installed or updated gets the content
+    // script put in when the panel opens beside it (on the chat sites only; no new warning).
+    permissions: ['storage', 'sidePanel', 'scripting'],
     host_permissions: ['https://chatgpt.com/*', 'https://chat.openai.com/*', 'https://claude.ai/*', 'https://gemini.google.com/*'],
+    // Asked for only when a teacher has ChatGPT or Gemini make a picture: where those pictures are kept.
+    optional_host_permissions: ['https://*.oaiusercontent.com/*', 'https://*.googleusercontent.com/*'],
     action: { default_title: 'Open QTIQuiz Creator' },
     // The whole app lives in the side panel; the toolbar icon and this shortcut open it.
     side_panel: { default_path: 'options.html' },

@@ -24,12 +24,17 @@ export interface PingMessage {
 export interface InsertPromptMessage {
   type: 'qtiq:insert-prompt';
   text: string;
+  /** A picture or diagram is coming for this question, not a quiz: images in the reply get a button. */
+  expect?: { kind: 'picture' | 'diagram'; label: string };
 }
 
 /** Which questions a redo request asked the chat to rewrite, by their text, until the answer comes back. */
 export interface PendingRedo {
+  /** The questions asked to be rewritten. */
   keys: string[];
   at: number;
+  /** A new question asked for, to go after this one ('' for the start of the quiz). */
+  add?: { afterKey: string };
 }
 
 export const REDO_KEY = 'qtiq:redo';

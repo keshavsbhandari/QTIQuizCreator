@@ -11,16 +11,16 @@
         <img src="/icon/32.png" alt="" width="28" height="28" />
         <strong>QTIQuiz Creator</strong>
       </div>
-      <p>It works beside <b>ChatGPT</b>, <b>Claude</b> and <b>Gemini</b>. Open one of them, then click this icon again, or press <kbd id="shortcut">⌥⇧Q</kbd>, to open the panel next to the chat.</p>
+      <h1 id="greeting">Welcome!</h1>
+      <button type="button" id="openHere" class="tour" hidden>Open the panel beside this chat <span aria-hidden="true">→</span></button>
+      <p>It opens beside <b>ChatGPT</b>, <b>Claude</b> or <b>Gemini</b>. Go to a tab with one of them open, then click this icon or press <span id="shortcut"><kbd>Alt+Shift+Q</kbd> on Windows, <kbd>⌥⇧Q</kbd> (Option+Shift+Q) on a Mac</span> to open the panel next to the chat.</p>
       <div class="sites">
         <button type="button" data-url="https://chatgpt.com/">ChatGPT</button>
         <button type="button" data-url="https://claude.ai/new">Claude</button>
         <button type="button" data-url="https://gemini.google.com/app">Gemini</button>
       </div>
-      <div class="more">
-        <button type="button" id="openHere" class="link">Open the app here anyway</button>
-        <button type="button" id="tour" class="link">Take the tour</button>
-      </div>
+      <button type="button" id="tour" class="tour">Take the tour <span aria-hidden="true">→</span></button>
+      <p id="tourNote" class="note">A minute or two: how to make a quiz with the AI, check it and export it for Canvas.</p>
     </main>
     <script type="module" src="./main.ts"></script>
   </body>

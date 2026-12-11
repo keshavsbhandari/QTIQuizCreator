@@ -38,7 +38,7 @@ export async function listImages(): Promise<QuizImage[]> {
   return all.sort((a, b) => a.addedAt - b.addedAt);
 }
 
-export async function addImage(questionKey: string, file: File): Promise<QuizImage> {
+export async function addImage(questionKey: string, file: File, source?: 'chat', alt = ''): Promise<QuizImage> {
   if (!IMAGE_TYPES.includes(file.type)) {
     throw new Error(`${file.name} is not a PNG, JPEG, GIF, WebP or SVG image.`);
   }
@@ -50,9 +50,10 @@ export async function addImage(questionKey: string, file: File): Promise<QuizIma
     questionKey,
     name: file.name,
     type: file.type,
-    alt: '',
+    alt,
     data: file,
     addedAt: Date.now(),
+    ...(source ? { source } : {}),
   };
   await run('readwrite', store => store.put(image));
   return image;

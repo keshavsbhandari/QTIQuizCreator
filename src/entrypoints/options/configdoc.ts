@@ -35,6 +35,7 @@ const KINDS: Choice<QuestionKind>[] = [
   { value: 'concepts', label: 'concepts', note: 'Why ideas work, not memorized wording' },
   { value: 'scenario', label: 'apply to a scenario', note: 'A short, realistic situation' },
   { value: 'definitions', label: 'definitions', note: 'Key terms and what they mean' },
+  { value: 'math', label: 'math problems', note: 'Calculations and equations, drawn as math' },
   { value: 'code-output', label: 'what does this code print?', note: 'Trace a short snippet' },
   { value: 'find-bug', label: 'find the bug', note: 'One bug, which change fixes it' },
   { value: 'complete-code', label: 'complete the code', note: 'Fill in the blank' },

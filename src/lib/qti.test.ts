@@ -3,8 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { buildQtiZip, toFileName, toIdentifier, unattachedImages, type ExportOptions } from './qti';
-import { validateQuiz } from './quiz';
+import { buildQtiZip, openProjectZip, toFileName, toIdentifier, unattachedImages, type ExportOptions } from './qti';
+import { questionKey, validateQuiz } from './quiz';
 import type { Quiz, QuizImage } from './types';
 
 const quiz = validateQuiz({
@@ -122,4 +122,30 @@ it('makes safe identifiers and file names', () => {
   expect(toIdentifier('2024 quiz')).toBe('quiz_2024_quiz');
   expect(toFileName('Unit 01: Quiz/A')).toBe('Unit 01_ Quiz_A');
   expect(toFileName('...')).toBe('quiz');
+});
+
+describe('the zip opens again as a project', () => {
+  it('gives back the quiz, its name and its images; Canvas sees only a comment', async () => {
+    const quiz: Quiz = { title: 'Ünits — “quoted” -- dashes', description: 'D', questions: [
+      { question: 'Q1 with `code`?', options: [['a', '*', 'yes'], ['b', '', 'no']] },
+      { question: 'Q2?', options: [['c', '', 'no'], ['d', '*', 'yes']] },
+    ] };
+    const image = { id: 'i1', questionKey: questionKey(quiz.questions[1]!), name: 'pic.png', type: 'image/png', alt: 'A picture', data: new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }), addedAt: 1 };
+    const bytes = await buildQtiZip(quiz, 'My quiz', { renderCode: (c: string) => `<pre>${c}</pre>`, defaultLanguage: 'python', pointsPerQuestion: 1, allowedAttempts: 1, shuffleAnswers: false, images: [image] });
+    const meta = await (await JSZip.loadAsync(bytes)).file('assessment_meta.xml')!.async('string');
+    expect(meta).toMatch(/^<\?xml[^>]*\?>\n<!-- qtiquiz-project:[A-Za-z0-9+/=]+ -->\n<quiz /);
+    const opened = await openProjectZip(bytes);
+    expect(opened.quiz).toEqual(quiz);
+    expect(opened.name).toBe('My quiz');
+    expect(opened.images).toHaveLength(1);
+    expect(opened.images[0]).toMatchObject({ questionKey: image.questionKey, name: 'pic.png', alt: 'A picture' });
+    expect(new Uint8Array(await opened.images[0]!.data.arrayBuffer())).toEqual(new Uint8Array([137, 80, 78, 71]));
+  });
+
+  it('says so for a zip from elsewhere, or a file that is not a zip', async () => {
+    const other = new JSZip();
+    other.file('assessment_meta.xml', '<?xml version="1.0"?><quiz/>');
+    await expect(openProjectZip(await other.generateAsync({ type: 'uint8array' }))).rejects.toThrow('not made by QTIQuiz Creator');
+    await expect(openProjectZip(new Uint8Array([1, 2, 3]))).rejects.toThrow('not a zip');
+  });
 });

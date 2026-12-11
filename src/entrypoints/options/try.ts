@@ -10,6 +10,7 @@ import {
 } from '@/lib/practice';
 import { renderQuestionHtml } from '@/lib/qti';
 import { formatRichText } from '@/lib/richtext';
+import { typesetMath } from '@/lib/katex-math';
 import { findTheme, themeOfKind } from '@/lib/themes';
 import type { Quiz, QuizQuestion, RenderCode } from '@/lib/types';
 import { el } from '@/lib/ui';
@@ -144,6 +145,7 @@ export function openTry(ctx: TryContext) {
   function rich(html: string): HTMLElement {
     const box = el('div', { className: 'canvas-html' });
     box.innerHTML = html;
+    typesetMath(box);
     addCodeControls(box);
     return box;
   }

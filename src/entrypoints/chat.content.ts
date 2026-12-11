@@ -1,3 +1,4 @@
+import { svgIn, type ChatImageAnswer, type ChatImageMessage, type ImageKind } from '@/lib/chat-image';
 import { quizInText, SITE_NAMES, USER_SELECTOR, type ChatAnswer, type FoundQuiz, type InsertPromptMessage, type PingMessage, type ViewQuizMessage } from '@/lib/chat-quiz';
 
 // On ChatGPT, Claude and Gemini: the side panel puts its prompt in this page's message box, and the
@@ -8,6 +9,22 @@ export default defineContentScript({
   matches: ['https://chatgpt.com/*', 'https://chat.openai.com/*', 'https://claude.ai/*', 'https://gemini.google.com/*'],
   runAt: 'document_idle',
   main() {
+    // The app may put this script in again (a chat opened before an update): one working copy per page.
+    const page = globalThis as { __qtiqAlive?: () => boolean };
+    if (page.__qtiqAlive?.()) {
+      return;
+    }
+    page.__qtiqAlive = () => {
+      try {
+        return !!chrome.runtime?.id;
+      } catch {
+        return false;
+      }
+    };
+    // Buttons of an older copy, cut off from the extension when it was updated.
+    for (const old of document.querySelectorAll('qtiq-quiz-buttons')) {
+      old.remove();
+    }
     const site = SITE_NAMES[location.hostname] ?? 'the chat';
     const buttons = new QuizButtons(site);
     buttons.start();
@@ -16,7 +33,9 @@ export default defineContentScript({
         reply({ site });
       } else if (message?.type === 'qtiq:insert-prompt' && typeof message.text === 'string') {
         void insertPrompt(message.text).then(ok => {
-          if (ok) {
+          if (ok && message.expect) {
+            buttons.awaitImage(message.expect.kind, message.expect.label);
+          } else if (ok) {
             buttons.awaitReply();
           }
           reply({ site, ok });
@@ -44,8 +63,12 @@ const STYLE = `
   button:focus-visible { outline: 2px solid #a8a0f5; outline-offset: 2px; }
   button[hidden] { display: none; }
   button.stale { background: #8a3b3b; }
+  button.done { background: #18794e; }
+  button.working { opacity: 0.8; cursor: progress; }
   svg { width: 16px; height: 16px; flex: none; }
 `;
+
+const PICTURE_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="2"/><circle cx="6" cy="6.5" r="1.2"/><path d="M2.5 12l3.5-3.5 2.5 2.5 2-2 3 3"/></svg>';
 
 const ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5l1.5 1.5 2.5-3M2.5 11l1.5 1.5 2.5-3M9 4.5h4.5M9 11h4.5"/></svg>';
 
@@ -143,6 +166,49 @@ async function insertPrompt(text: string): Promise<boolean> {
 
 // ---- quiz buttons ----
 
+interface Target {
+  element: HTMLElement;
+  button: HTMLButtonElement;
+  /** The picture's address, or the diagram's SVG. */
+  src: string;
+  svg?: string;
+  changed: number;
+}
+
+/** The picture's bytes as a data: URL, read here where the page's own access applies; null if it cannot be. */
+async function readPicture(img: HTMLImageElement): Promise<string | null> {
+  const src = img.currentSrc || img.src;
+  const asData = (blob: Blob) => new Promise<string | null>(resolve => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(blob);
+  });
+  try {
+    const response = await fetch(src, { credentials: 'include' });
+    if (response.ok) {
+      const blob = await response.blob();
+      if (blob.size && (!blob.type || blob.type.startsWith('image/'))) {
+        const data = await asData(blob.type ? blob : new Blob([blob], { type: 'image/png' }));
+        if (data?.startsWith('data:image/')) {
+          return data;
+        }
+      }
+    }
+  } catch {
+    // Another site's picture: try drawing it, then let the extension fetch it.
+  }
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    canvas.getContext('2d')!.drawImage(img, 0, 0);
+    return canvas.toDataURL('image/png');
+  } catch {
+    return null;
+  }
+}
+
 interface Block {
   text: string;
   found: FoundQuiz | null;
@@ -163,15 +229,171 @@ class QuizButtons {
   /** The code blocks on the page when the app last wrote here: older quizzes get no button. */
   private before: Set<HTMLElement> | null = null;
   private path = location.pathname;
+  /** After the panel asked for a picture or diagram: what was on the page then, and the last one sent. */
+  private imageWait: { kind: ImageKind; label: string; before: Set<Element>; until: number; lastSent: string } | null = null;
+  private targets = new Map<HTMLElement, Target>();
+  private imageTimer: number | undefined;
 
   constructor(private site: string) {}
+
+  /** A picture (or, as SVG code, a diagram) for one question is coming: each one in the reply gets a button. */
+  awaitImage(kind: ImageKind, label: string) {
+    // Quizzes already on the page stay without buttons, as after a quiz request.
+    this.before ??= new Set(this.blocks.keys());
+    this.markOurs();
+    const before = new Set<Element>([...document.querySelectorAll('img'), ...this.blocks.keys()]);
+    this.imageWait = { kind, label, before, until: Date.now() + 30 * 60_000, lastSent: '' };
+    for (const target of this.targets.values()) {
+      target.button.remove();
+    }
+    this.targets.clear();
+    // A picture that finishes loading changes nothing the observer sees, so look again now and then.
+    clearInterval(this.imageTimer);
+    this.imageTimer = window.setInterval(() => this.scan(), 1500);
+    this.rescan();
+  }
+
+  private markOurs() {
+    this.path = location.pathname;
+    setOurConversations([...ourConversations(), this.path]);
+  }
+
+  /** Pictures (or SVG code blocks) that came after the request, each with an "Add to question N" button. */
+  private scanImages() {
+    const wait = this.imageWait;
+    if (wait && Date.now() > wait.until) {
+      this.imageWait = null;
+      clearInterval(this.imageTimer);
+    }
+    const seen = new Set<HTMLElement>();
+    if (this.imageWait) {
+      const { kind, before } = this.imageWait;
+      if (kind === 'diagram') {
+        for (const [pre, block] of this.blocks) {
+          const svg = before.has(pre) ? null : svgIn(block.text);
+          if (svg && ourConversations().includes(location.pathname)) {
+            seen.add(pre);
+            this.target(pre, svg, svg);
+          }
+        }
+      } else {
+        for (const img of document.querySelectorAll<HTMLImageElement>('img')) {
+          if (before.has(img) || img.closest(USER_SELECTOR) || img.closest('[contenteditable="true"], form')) {
+            continue;
+          }
+          const box = img.getBoundingClientRect();
+          if (!img.complete || img.naturalWidth < 256 || img.naturalHeight < 256 || box.width < 120) {
+            continue;
+          }
+          seen.add(img);
+          this.target(img, img.currentSrc || img.src);
+        }
+      }
+    }
+    for (const [element, target] of this.targets) {
+      if (!seen.has(element)) {
+        target.button.remove();
+        this.targets.delete(element);
+      }
+    }
+    this.autoSendImage();
+  }
+
+  private target(element: HTMLElement, src: string, svg?: string) {
+    let target = this.targets.get(element);
+    if (!target) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.qtiq = 'add-image';
+      button.innerHTML = `${PICTURE_ICON}<span></span>`;
+      target = { element, button, src: '', changed: 0 };
+      const made = target;
+      button.addEventListener('click', () => {
+        // Straight from the click, so Chrome lets the panel open.
+        try {
+          void chrome.runtime.sendMessage({ type: 'qtiq:open-panel' }).catch(() => undefined);
+        } catch {
+          this.markStale(button);
+          return;
+        }
+        void this.sendImage(made, false);
+      });
+      this.layer.append(button);
+      this.targets.set(element, target);
+    }
+    if (target.src !== src) {
+      target.src = src;
+      target.svg = svg;
+      target.changed = Date.now();
+      if (!target.button.classList.contains('working')) {
+        this.labelTarget(target);
+      }
+    }
+  }
+
+  private labelTarget(target: Target, text?: string) {
+    const what = target.svg ? 'diagram' : 'picture';
+    const label = this.imageWait?.label ?? 'the question';
+    target.button.lastElementChild!.textContent = text ?? `Add to ${label}`;
+    target.button.setAttribute('aria-label', text ?? `Add this ${what} to ${label} in QTIQuiz Creator`);
+  }
+
+  /** The newest one, once it has stopped changing, goes to the question by itself (a newer one replaces it). */
+  private autoSendImage() {
+    const wait = this.imageWait;
+    if (!wait) {
+      return;
+    }
+    const newest = [...this.targets.values()].at(-1);
+    if (!newest || newest.src === wait.lastSent) {
+      return;
+    }
+    const settle = newest.svg ? 1200 : 3000;
+    if (Date.now() - newest.changed >= settle) {
+      wait.lastSent = newest.src;
+      void this.sendImage(newest, true);
+    }
+  }
+
+  private async sendImage(target: Target, auto: boolean) {
+    const { button } = target;
+    button.classList.remove('done', 'stale');
+    button.classList.add('working');
+    this.labelTarget(target, 'Adding…');
+    const message: ChatImageMessage = { type: 'qtiq:chat-image', site: this.site, auto };
+    if (target.svg) {
+      message.svg = target.svg;
+    } else {
+      const data = await readPicture(target.element as HTMLImageElement);
+      if (data) {
+        message.data = data;
+      } else {
+        message.url = target.src;
+      }
+    }
+    if (this.imageWait) {
+      this.imageWait.lastSent = target.src;
+    }
+    let answer: ChatImageAnswer | undefined;
+    try {
+      answer = (await chrome.runtime.sendMessage(message)) as ChatImageAnswer | undefined;
+    } catch {
+      button.classList.remove('working');
+      this.markStale(button);
+      return;
+    }
+    button.classList.remove('working');
+    button.classList.toggle('done', !!answer?.ok);
+    button.classList.toggle('stale', !answer?.ok);
+    this.labelTarget(target, answer?.ok ? `✓ ${answer.message}` : (answer?.message ?? 'Not added'));
+    this.schedulePosition();
+  }
 
   /** The next quiz to show up in a reply goes to the side panel without a click. */
   awaitReply() {
     this.before = new Set(this.blocks.keys());
     this.waiting = { before: this.before, until: Date.now() + 30 * 60_000 };
-    this.path = location.pathname;
-    setOurConversations([...ourConversations(), this.path]);
+    this.markOurs();
     this.rescan();
   }
 
@@ -304,6 +526,7 @@ class QuizButtons {
         this.blocks.delete(pre);
       }
     }
+    this.scanImages();
     this.position();
     this.checkReply();
   }
@@ -341,8 +564,11 @@ class QuizButtons {
    * button. In a long block it stays in view while the block is on screen.
    */
   private position() {
-    for (const [pre, block] of this.blocks) {
-      const button = block.button;
+    const placed: [HTMLElement, HTMLButtonElement | null][] = [
+      ...[...this.blocks].map(([pre, block]) => [pre, block.button] as [HTMLElement, HTMLButtonElement | null]),
+      ...[...this.targets].map(([element, target]) => [element, target.button] as [HTMLElement, HTMLButtonElement]),
+    ];
+    for (const [pre, button] of placed) {
       if (!button) {
         continue;
       }

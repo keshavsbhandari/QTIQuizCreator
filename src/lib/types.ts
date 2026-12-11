@@ -21,6 +21,8 @@ export interface QuizImage {
   alt: string;
   data: Blob;
   addedAt: number;
+  /** 'chat' for one the chat made; a new one from the chat replaces it. */
+  source?: 'chat';
 }
 
 /** Turns a code block into Canvas-safe HTML (inline styles only). */

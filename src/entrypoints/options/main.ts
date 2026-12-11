@@ -2,17 +2,22 @@ import './style.css';
 import { createCodeRenderer, renderCodeBlock } from '@/lib/code-html';
 import { LANGUAGES } from '@/lib/highlight';
 import { addImage, listImages, removeImage, updateImage } from '@/lib/images';
-import { buildPrompt, buildRedoPrompt, chatLink, CHAT_SITES, CODE_KINDS, PRESET_FIELDS, QUIZ_LANGUAGES, splitDifficulty, type ChatSite, type PromptFields, type QuestionKind } from '@/lib/prompt';
-import { unattachedImages } from '@/lib/qti';
-import { mergeRedo } from '@/lib/redo';
+import { buildAddPrompt, buildImagePrompt, buildPrompt, buildRedoPrompt, chatLink, CHAT_SITES, CODE_KINDS, PRESET_FIELDS, QUIZ_LANGUAGES, splitDifficulty, type ChatSite, type PromptFields, type QuestionKind } from '@/lib/prompt';
+import { openProjectZip, unattachedImages } from '@/lib/qti';
+import { isAddAnswer, mergeAdd, mergeRedo } from '@/lib/redo';
 import { $, applyPageTheme, downloadQuizZip, el, exportSummary, fillSelect, PAGE_THEME_KEY, pageTheme, questionCard, renderStatusBox, setupCodeThemeSelect, toast } from '@/lib/ui';
+import { showShortcut } from '@/lib/shortcut';
 import { EXAMPLES, exampleFor, exampleKey, exampleName } from '@/lib/examples';
-import { PANEL_KEY, REDO_KEY, type ChatAnswer, type InsertPromptMessage, type PanelQuiz, type PendingRedo, type PingMessage } from '@/lib/chat-quiz';
+import { IMAGE_DONE_KEY, IMAGE_HOSTS, IMAGE_WAIT_KEY, IMAGE_WAIT_MS, type ImageDone, type ImageKind, type PendingImage } from '@/lib/chat-image';
+import { isChatUrl, SITE_NAMES, PANEL_KEY, REDO_KEY, type ChatAnswer, type InsertPromptMessage, type PanelQuiz, type PendingRedo, type PingMessage } from '@/lib/chat-quiz';
 import { openTry } from './try';
 import { createConfigDoc, type ConfigDoc } from './configdoc';
 import { startTour, TOURED_KEY } from './tour';
-import { loadDraft, loadPresets, loadSettings, onDraftChanged, onSettingsChanged, saveDraft, savePresets, saveSettings, type Draft, type Preset, type Settings } from '@/lib/storage';
+import { cleanSetup, DEFAULT_DRAFT, loadDraft, setupOf, loadLibrary, loadPresets, loadSettings, onDraftChanged, onLibraryChanged, onSettingsChanged, saveDraft, saveLibrary, savePresets, saveSettings, withSaved, type Draft, type Preset, type SavedQuiz, type SavedSetup, type Settings } from '@/lib/storage';
 import { parseQuizJSON, questionKey, quizToJson, validateQuiz } from '@/lib/quiz';
+import { EQUATION_TEMPLATES, hasMath, TABLE_TEMPLATE } from '@/lib/math';
+import { typesetMath } from '@/lib/katex-math';
+import { formatRichText } from '@/lib/richtext';
 import type { OptionTuple, Quiz, QuizImage, QuizQuestion, RenderCode } from '@/lib/types';
 
 // ---- page appearance: light by default, or dark ----
@@ -48,6 +53,8 @@ let draftTimer: number | undefined;
 function persistDraft() {
   clearTimeout(draftTimer);
   draftTimer = window.setTimeout(flushDraft, 250);
+  // The saved copy follows everything: step 1, the prompt, the quiz.
+  keepQuiz();
 }
 
 /** Saves a pending draft change now, so closing or reloading the tab keeps it. */
@@ -68,6 +75,7 @@ window.addEventListener('pagehide', flushDraft);
 
 function persistSettings() {
   void saveSettings(settings);
+  keepQuiz();
 }
 
 function imageUrl(image: QuizImage): string {
@@ -266,17 +274,25 @@ async function openChat(site: ChatSite) {
 /** The ChatGPT, Claude or Gemini tab in front, next to the side panel, if there is one. */
 let chatTab: { id: number; site: string } | null = null;
 
+const ping = (tabId: number) =>
+  chrome.tabs.sendMessage(tabId, { type: 'qtiq:ping' } satisfies PingMessage).then(answer => answer as ChatAnswer | undefined, () => undefined);
+
 async function findChatTab() {
   let found: typeof chatTab = null;
-  try {
-    // The active tab of this window; its content script answers only on the chat sites.
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab?.id !== undefined) {
-      const answer = (await chrome.tabs.sendMessage(tab.id, { type: 'qtiq:ping' } satisfies PingMessage)) as ChatAnswer | undefined;
-      found = answer?.site ? { id: tab.id, site: answer.site } : null;
+  // The active tab of this window; its content script answers only on the chat sites.
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
+  if (tab?.id !== undefined) {
+    let answer = await ping(tab.id);
+    if (!answer?.site && isChatUrl(tab.url)) {
+      // A chat opened before the extension was installed, reloaded or updated has no content script
+      // (or an old one that can no longer answer): put one in, then ask again.
+      await chrome.scripting?.executeScript({ target: { tabId: tab.id }, files: ['content-scripts/chat.js'] }).catch(() => undefined);
+      answer = await ping(tab.id);
     }
-  } catch {
-    // Not a chat, or a chat page opened before the extension was last loaded.
+    const site = answer?.site || (isChatUrl(tab.url) ? SITE_NAMES[new URL(tab.url!).hostname] : '');
+    // Beside a chat there is one button, for that chat, even if its page could not be reached (then
+    // the prompt is copied instead).
+    found = site ? { id: tab.id, site } : null;
   }
   chatTab = found;
   // With a chat in front, one button for it; otherwise, a button to open each chat.
@@ -296,12 +312,12 @@ function renderChatHint() {
 }
 
 /** Puts text in the message box of the chat in front; false if that did not work. */
-async function insertInChat(text: string): Promise<boolean> {
+async function insertInChat(text: string, expect?: InsertPromptMessage['expect']): Promise<boolean> {
   if (!chatTab) {
     return false;
   }
   try {
-    const answer = (await chrome.tabs.sendMessage(chatTab.id, { type: 'qtiq:insert-prompt', text } satisfies InsertPromptMessage)) as ChatAnswer;
+    const answer = (await chrome.tabs.sendMessage(chatTab.id, { type: 'qtiq:insert-prompt', text, expect } satisfies InsertPromptMessage)) as ChatAnswer;
     return !!answer?.ok;
   } catch {
     return false;
@@ -378,28 +394,23 @@ function setupGlassLight() {
 }
 
 // ---- the deck: Build and Preview ----
-// Wide, the cards lie side by side like a deck, each one over the edge of the one before it. One is
-// open; the others are just their strips. A quiz brings Preview on top. A strip is dragged to
-// reorder the deck. Narrower, the cards stack one under the other and fold in place.
+// Wide, the cards are a deck: Preview lies over Build, and whichever is not open shows only its
+// title strip. A quiz brings Preview on top; a click on a strip shows or hides its card. Narrower,
+// the cards stack one under the other and fold in place.
 
 type Card = 'build' | 'preview';
-const DECK_KEY = 'qtiq:deck-order';
 const wide = window.matchMedia('(min-width: 981px)');
 const panels = (): Record<Card, HTMLElement> => ({ build: $('panelBuild'), preview: $('panelPreview') });
 const strips = (): Record<Card, HTMLElement> => ({ build: $('foldBuild'), preview: $('foldPreview') });
 
-let order: Card[] = loadOrder();
+/** Build lies underneath; Preview lies over it, from the right. */
+const order: Card[] = ['build', 'preview'];
 /** The open card in the deck. */
 let active: Card = 'build';
 /** Stacked (narrow): folded by the person. With no quiz, Preview is always folded. */
 let previewFoldedByUser = false;
 let buildFoldedByUser = false;
 let hadQuiz = false;
-
-function loadOrder(): Card[] {
-  const saved = localStorage.getItem(DECK_KEY);
-  return saved === 'preview,build' ? ['preview', 'build'] : ['build', 'preview'];
-}
 
 function renderFolds() {
   if (quiz && !hadQuiz) {
@@ -423,9 +434,8 @@ function renderFolds() {
     strip.setAttribute('aria-expanded', String(!folded[card]));
     // Without a quiz there is nothing to show, and Build has to stay open.
     strip.setAttribute('aria-disabled', String(!quiz));
-    // In the deck, each card lies over the one before it.
-    // In the deck, the second card lies over the first, from the right. Open, it covers most of
-    // the first, whose strip and edge still show; shut, it slides away right to its strip.
+    // In the deck, Preview lies over Build, from the right. Open, it covers all of Build but its
+    // title strip; shut, it slides away right to its own strip.
     const place = order.indexOf(card);
     panel.classList.toggle('deck-back', deck && place === 0);
     panel.classList.toggle('deck-front', deck && place === 1);
@@ -435,9 +445,8 @@ function renderFolds() {
   $('view-quiz').classList.toggle('front-out', deck && active === order[0]);
   $('view-quiz').classList.toggle('preview-folded', folded.preview);
   $('previewNote').textContent = quiz ? `${n} question${n === 1 ? '' : 's'}` : 'Paste a quiz to see it';
-  const move = deck && quiz ? '. Drag to reorder' : '';
-  $('foldPreview').title = !quiz ? 'Paste a quiz in step 2 to see the preview' : folded.preview ? `Show the preview${move}` : `Fold the preview${move}`;
-  $('foldBuild').title = !quiz ? '' : folded.build ? `Show the quiz settings${move}` : `Fold the quiz settings${move}`;
+  $('foldPreview').title = !quiz ? 'Paste a quiz in step 2 to see the preview' : folded.preview ? 'Show the preview' : 'Hide the preview';
+  $('foldBuild').title = !quiz ? '' : folded.build ? 'Show the quiz settings' : 'Hide the quiz settings';
 }
 
 function toggleFold(which: Card) {
@@ -466,64 +475,8 @@ function toggleFold(which: Card) {
   renderFolds();
 }
 
-/** Drag a strip sideways to move its card in the deck; a click without a drag still folds. */
-function setupDeckDrag() {
-  for (const card of ['build', 'preview'] as const) {
-    const strip = strips()[card];
-    const panel = panels()[card];
-    let start: { x: number; id: number } | null = null;
-    let dragged = false;
-
-    strip.addEventListener('pointerdown', event => {
-      if (!wide.matches || !quiz || event.button !== 0) {
-        return;
-      }
-      start = { x: event.clientX, id: event.pointerId };
-      dragged = false;
-      strip.setPointerCapture(event.pointerId);
-    });
-    strip.addEventListener('pointermove', event => {
-      if (!start || event.pointerId !== start.id) {
-        return;
-      }
-      const dx = event.clientX - start.x;
-      if (!dragged && Math.abs(dx) < 6) {
-        return;
-      }
-      dragged = true;
-      panel.classList.add('dragging');
-      panel.style.translate = `${dx}px 0`;
-    });
-    const end = (event: PointerEvent) => {
-      if (!start) {
-        return;
-      }
-      if (dragged) {
-        panel.classList.remove('dragging');
-        panel.style.translate = '';
-        // Two cards: pulled far enough the other way, a card swaps places with the other one.
-        const place = order.indexOf(card);
-        const dx = event.clientX - start.x;
-        const others = (place === 0 && dx > 120) || (place === 1 && dx < -120) ? [...order].reverse() : order;
-        if (others.join() !== order.join()) {
-          order = others;
-          localStorage.setItem(DECK_KEY, order.join());
-          renderFolds();
-          toast(order[0] === 'preview' ? 'Preview is now first in the deck.' : 'Build is now first in the deck.');
-        }
-      }
-      start = null;
-    };
-    strip.addEventListener('pointerup', end);
-    strip.addEventListener('pointercancel', end);
-    // A drag ends with a click on the strip: that click is not a fold.
-    strip.addEventListener('click', event => {
-      if (dragged) {
-        dragged = false;
-        event.stopImmediatePropagation();
-      }
-    }, { capture: true });
-  }
+/** A click on what shows of a covered card brings it forward, as its strip does. */
+function setupDeck() {
   for (const card of ['build', 'preview'] as const) {
     panels()[card].addEventListener('click', event => {
       if (wide.matches && quiz && panels()[card].classList.contains('folded') && !strips()[card].contains(event.target as Node)) {
@@ -568,7 +521,7 @@ function renderPreview() {
   }
   const render = renderer();
   const language = settings.defaultLanguage;
-  quiz.questions.forEach((question, index) => {
+  quiz.questions.forEach((question, index, questions) => {
     if (editing === index) {
       list.append(questionEditor(question, index));
       return;
@@ -585,15 +538,17 @@ function renderPreview() {
     // Adding an image redraws the preview, so it waits while a question is open.
     const add = el('button', { type: 'button', className: 'small', textContent: 'Add image', disabled: editing !== null });
     add.dataset.question = String(index + 1);
+    add.setAttribute('aria-expanded', String(imageChooser === key));
     add.addEventListener('click', () => {
-      pendingImageKey = key;
-      $<HTMLInputElement>('imageFile').click();
+      imageChooser = imageChooser === key ? null : key;
+      renderPreview();
+      document.querySelector<HTMLButtonElement>('.image-choices button')?.focus();
     });
 
-    const redo = el('button', { type: 'button', className: 'small', textContent: 'Redo', disabled: editing !== null });
+    const redo = el('button', { type: 'button', className: 'small redo-pick', textContent: redoPick.has(key) ? '✓ Redo' : 'Redo', disabled: editing !== null });
     redo.setAttribute('aria-label', `Redo question ${index + 1} with the AI`);
     redo.setAttribute('aria-pressed', String(redoPick.has(key)));
-    redo.title = 'Pick it to have the AI rewrite it';
+    redo.title = redoPick.has(key) ? 'Selected: the Redo button at the top sends it' : 'Select it for the AI to rewrite';
     redo.addEventListener('click', () => {
       if (redoPick.has(key)) {
         redoPick.delete(key);
@@ -602,20 +557,244 @@ function renderPreview() {
       }
       renderPreview();
     });
+    const remove = el('button', {
+      type: 'button',
+      className: 'small delete',
+      textContent: 'Delete',
+      disabled: editing !== null || questions.length === 1,
+    });
+    remove.setAttribute('aria-label', `Delete question ${index + 1}`);
+    remove.title = questions.length === 1 ? 'A quiz needs at least one question' : 'Delete this question (Undo edit brings it back)';
+    remove.addEventListener('click', () => void deleteQuestion(index));
     item.classList.toggle('picked', redoPick.has(key));
     item.classList.toggle('updated', recentlyUpdated.has(key));
     if (pendingRedo?.keys.includes(key)) {
       head.append(el('span', { className: 'awaiting' }, 'Waiting for the chat'));
+    } else if (imageWait?.key === key && !imageWait.received && Date.now() - imageWait.at < IMAGE_WAIT_MS) {
+      head.append(el('span', { className: 'awaiting' }, `Waiting for the ${imageWait.kind}`));
     }
-    head.append(el('span', { className: 'question-actions' }, edit, redo, add));
+    head.append(el('span', { className: 'question-actions' }, edit, redo, add, remove));
     if (attached.length) {
       head.after(el('div', { className: 'images' }, ...attached.map(imageCard)));
+    }
+    if (imageChooser === key) {
+      head.after(imageChoices(key, index));
+    }
+    // Between questions: a place to ask the chat for a new one. The last also gets one below it.
+    item.prepend(addBetween(index, questions.length));
+    if (index === questions.length - 1) {
+      item.append(addBetween(index + 1, questions.length));
     }
     list.append(item);
   });
 }
 
+// ---- a picture for one question: uploaded, or made in the chat ----
+
+/** The question whose Add image choices are open. */
+let imageChooser: string | null = null;
+/** The question waiting for a picture or diagram from the chat (kept in chrome.storage.session). */
+let imageWait: PendingImage | null = null;
+
+/** Upload, or have the chat make a picture or draw a diagram. Pictures come back to this question only. */
+function imageChoices(key: string, index: number): HTMLElement {
+  const site = chatTab?.site;
+  const choose = (label: string, action: () => void, main = false) => {
+    const button = el('button', { type: 'button', className: main ? 'small main' : 'small', textContent: label });
+    button.addEventListener('click', action);
+    return button;
+  };
+  const upload = choose('Upload a picture', () => {
+    imageChooser = null;
+    pendingImageKey = key;
+    $<HTMLInputElement>('imageFile').click();
+    renderPreview();
+  }, !site);
+  const close = choose('Cancel', () => {
+    imageChooser = null;
+    renderPreview();
+  });
+  close.classList.add('quiet');
+  const buttons = el('div', { className: 'image-choice-buttons' }, upload);
+  let note: string;
+  if (!site) {
+    note = 'To have the AI make one, open the app in the side panel beside ChatGPT, Gemini or Claude.';
+  } else {
+    if (site !== 'Claude') {
+      buttons.append(choose(`Make a picture in ${site}`, () => void requestImage(key, index, 'picture'), true));
+    }
+    buttons.append(choose(`Draw a diagram in ${site}`, () => void requestImage(key, index, 'diagram'), site === 'Claude'));
+    note = `${site} gets this question and its answers. You say what it should show, and send it; what it makes comes back to this question only.` +
+      (site === 'Claude' ? ' Claude can’t make pictures, but it can draw a diagram.' : ' A diagram is drawn as SVG: sharp lines and labels, good for graphs and figures.');
+  }
+  buttons.append(close);
+  const box = el('div', { className: 'image-choices' }, el('p', { className: 'fine' }, note), buttons);
+  box.setAttribute('role', 'group');
+  box.setAttribute('aria-label', `Add an image to question ${index + 1}`);
+  box.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      imageChooser = null;
+      renderPreview();
+    }
+  });
+  return box;
+}
+
+/** Puts a request for a picture or diagram in the chat; what it makes comes back to this question. */
+async function requestImage(key: string, index: number, kind: ImageKind) {
+  if (!quiz || !chatTab) {
+    return;
+  }
+  if (kind === 'picture') {
+    // Asked now, while the click counts: ChatGPT and Gemini may keep the picture on another site.
+    chrome.permissions?.request({ origins: IMAGE_HOSTS }).catch(() => undefined);
+  }
+  const site = chatTab.site;
+  const text = buildImagePrompt(quiz, index, kind);
+  imageWait = { key, kind, number: index + 1, at: Date.now() };
+  await chrome.storage.session.set({ [IMAGE_WAIT_KEY]: imageWait });
+  const inChat = await insertInChat(text, { kind, label: `question ${index + 1}` });
+  imageChooser = null;
+  if (!inChat) {
+    imageWait = null;
+    void chrome.storage.session.remove(IMAGE_WAIT_KEY);
+    const copied = await copyText(text);
+    toast(copied
+      ? `Could not reach the ${site} message box. The request is copied: paste it there, then save the ${kind} and use Upload a picture.`
+      : `Could not reach the ${site} message box.`);
+  } else {
+    toast(`The request is in the ${site} message box. Say what the ${kind} should show, and send it; it will appear on question ${index + 1}.`);
+  }
+  renderPreview();
+}
+
+/** The background put a picture from the chat on a question (or could not). */
+async function takeChatImage(done: ImageDone | undefined) {
+  if (!done || Date.now() - done.at > 60_000) {
+    return;
+  }
+  if (done.error) {
+    toast(`The ${done.kind} from ${done.site} was not added: ${done.error}`);
+    return;
+  }
+  const before = new Set(images.map(image => image.id));
+  images = await listImages();
+  for (const id of before) {
+    if (!images.some(image => image.id === id)) {
+      forgetImageUrl(id);
+    }
+  }
+  const index = quiz?.questions.findIndex(question => questionKey(question) === done.key) ?? -1;
+  recentlyUpdated.clear();
+  if (index >= 0) {
+    recentlyUpdated.add(done.key);
+  }
+  renderPreview();
+  updateExportNote();
+  keepQuiz();
+  if (index < 0) {
+    toast(`A ${done.kind} came from ${done.site}, but its question is no longer in this quiz.`);
+    return;
+  }
+  showView('quiz');
+  active = 'preview';
+  renderFolds();
+  document.querySelector('#questions > li.updated')?.scrollIntoView({ block: 'center' });
+  toast(`Added the ${done.kind} from ${done.site} to question ${index + 1}.${done.kind === 'picture' ? ' Describe it under the picture, for students who can’t see it.' : ''}`);
+  setTimeout(() => {
+    recentlyUpdated.clear();
+    for (const item of document.querySelectorAll('#questions > li.updated')) {
+      item.classList.remove('updated');
+    }
+  }, 4000);
+}
+
 // ---- redo: the AI rewrites the questions picked, and only those change ----
+
+/** The thin place above question `before + 1` (or below the last one) that asks the chat for a new question there. */
+function addBetween(before: number, count: number): HTMLElement {
+  const afterKey = before === 0 ? '' : questionKey(quiz!.questions[before - 1]!);
+  const waiting = pendingRedo?.add?.afterKey === afterKey;
+  const label = before === 0 ? 'Add a question at the start' : before >= count ? 'Add a question at the end' : `Add a question after question ${before}`;
+  const button = el('button', { type: 'button', className: 'add-between', disabled: editing !== null });
+  button.classList.toggle('below', before >= count);
+  button.classList.toggle('waiting', waiting);
+  button.setAttribute('aria-label', label);
+  button.title = chatTab ? `${label}: the request goes into the ${chatTab.site} message box` : `${label}: the request is copied, to paste into a chat`;
+  button.append(el('span', {}, waiting ? 'New question coming from the chat' : '+ Add a question here'));
+  button.addEventListener('click', () => void requestAdd(before));
+  return button;
+}
+
+/** Asks the chat for a new question to go at this place; its answer comes back here and is put there. */
+async function requestAdd(before: number) {
+  if (!quiz) {
+    return;
+  }
+  const text = buildAddPrompt(quiz, before, draft.codeLanguage);
+  const site = chatTab?.site;
+  const inChat = !!chatTab && (await insertInChat(text));
+  const copied = inChat || (await copyText(text));
+  const afterKey = before === 0 ? '' : questionKey(quiz.questions[before - 1]!);
+  pendingRedo = { keys: pendingRedo?.keys ?? [], at: Date.now(), add: { afterKey } };
+  void chrome.storage.session.set({ [REDO_KEY]: pendingRedo });
+  renderPreview();
+  if (inChat) {
+    toast(`The request is in the ${site} message box. Say what the new question should be about, and send it; it will appear here.`);
+  } else if (site) {
+    toast(copied ? `Could not reach the ${site} message box. The request is copied: paste it there.` : `Could not reach the ${site} message box.`);
+  } else {
+    toast(copied ? 'The request is copied. Paste it into ChatGPT, Claude or Gemini, say what the question should be about, then paste the answer in step 2.' : 'Could not copy the request.');
+  }
+}
+
+/** Puts a new question from the chat where it was asked for. */
+async function applyAdd(json: string, site: string): Promise<boolean> {
+  if (!quiz) {
+    toast('A new question arrived, but there is no quiz here to put it in.');
+    return false;
+  }
+  const merged = mergeAdd(quiz, json, pendingRedo?.add ? pendingRedo.add.afterKey : null);
+  if ('error' in merged) {
+    toast(`Could not add the new question: ${merged.error}`);
+    return false;
+  }
+  if (pendingRedo) {
+    pendingRedo = pendingRedo.keys.length ? { keys: pendingRedo.keys, at: pendingRedo.at } : null;
+  }
+  if (pendingRedo) {
+    void chrome.storage.session.set({ [REDO_KEY]: pendingRedo });
+  } else {
+    void chrome.storage.session.remove(REDO_KEY);
+  }
+  recentlyUpdated.clear();
+  for (const i of merged.added) {
+    recentlyUpdated.add(questionKey(merged.quiz.questions[i]!));
+  }
+  const numbers = merged.added.map(i => i + 1);
+  await commitQuiz(merged.quiz, `Added question ${numbers.join(', ')} from ${site}. Undo edit takes it out again.`);
+  showView('quiz');
+  active = 'preview';
+  renderFolds();
+  document.querySelector('#questions > li.updated')?.scrollIntoView({ block: 'center' });
+  setTimeout(() => {
+    recentlyUpdated.clear();
+    for (const item of document.querySelectorAll('#questions > li.updated')) {
+      item.classList.remove('updated');
+    }
+  }, 4000);
+  return true;
+}
+
+/** Takes a question out of the quiz; Undo edit puts it back, with its images. */
+async function deleteQuestion(index: number) {
+  if (!quiz || quiz.questions.length < 2 || !quiz.questions[index]) {
+    return;
+  }
+  redoPick.delete(questionKey(quiz.questions[index]!));
+  const next: Quiz = { ...quiz, questions: quiz.questions.filter((_, i) => i !== index) };
+  await commitQuiz(next, `Deleted question ${index + 1}. Undo edit puts it back.`);
+}
 
 /** Questions picked for a redo, by their text. */
 const redoPick = new Set<string>();
@@ -628,6 +807,7 @@ function redoIndexes(): number[] {
   return quiz ? quiz.questions.map((q, i) => (redoPick.has(questionKey(q)) ? i : -1)).filter(i => i >= 0) : [];
 }
 
+/** The Redo button at the top right of the preview: there once questions are selected. */
 function renderRedo() {
   const keys = new Set(quiz?.questions.map(questionKey) ?? []);
   for (const key of redoPick) {
@@ -635,41 +815,36 @@ function renderRedo() {
       redoPick.delete(key);
     }
   }
-  const bar = $('redoBar');
-  bar.hidden = redoPick.size === 0;
-  if (bar.hidden) {
+  const n = redoPick.size;
+  const send = $('redoSend');
+  send.hidden = n === 0;
+  $('redoClear').hidden = n === 0;
+  if (!n) {
     return;
   }
-  const n = redoPick.size;
   const numbers = redoIndexes().map(i => i + 1).join(', ');
-  $('redoCount').textContent = `Redo question${n === 1 ? '' : 's'} ${numbers}`;
-  const send = $('redoSend');
-  send.hidden = !chatTab;
-  send.textContent = chatTab ? `Ask ${chatTab.site} to redo ${n === 1 ? 'it' : 'them'}` : '';
-  $('redoCopy').classList.toggle('main', !chatTab);
-  $('redoHint').textContent = chatTab
-    ? `The request goes into the ${chatTab.site} message box; send it there. The answer comes back with an Update questions button, and only ${n === 1 ? 'this question changes' : 'these questions change'}.`
-    : 'Open ChatGPT, Claude or Gemini in this window to send the request there, or copy it into a chat. Paste the answer in step 2: only these questions change.';
+  send.textContent = chatTab ? `Redo ${n} in ${chatTab.site}` : `Copy redo request (${n})`;
+  send.title = chatTab
+    ? `Put a request to rewrite question${n === 1 ? '' : 's'} ${numbers} in the ${chatTab.site} message box`
+    : `Copy a request to rewrite question${n === 1 ? '' : 's'} ${numbers}, to paste into a chat`;
 }
 
-async function requestRedo(viaChat: boolean) {
+async function requestRedo() {
   if (!quiz || !redoPick.size) {
     return;
   }
-  const text = buildRedoPrompt(quiz, redoIndexes(), $<HTMLInputElement>('redoNote').value, draft.codeLanguage);
+  const n = redoPick.size;
+  const text = buildRedoPrompt(quiz, redoIndexes(), '', draft.codeLanguage);
   const site = chatTab?.site;
-  let inChat = false;
-  if (viaChat) {
-    inChat = await insertInChat(text);
-  }
+  const viaChat = !!chatTab;
+  const inChat = viaChat && (await insertInChat(text));
   const copied = inChat || (await copyText(text));
   pendingRedo = { keys: quiz.questions.filter(q => redoPick.has(questionKey(q))).map(questionKey), at: Date.now() };
   void chrome.storage.session.set({ [REDO_KEY]: pendingRedo });
   redoPick.clear();
-  $<HTMLInputElement>('redoNote').value = '';
   renderPreview();
   if (inChat) {
-    toast(`The request is in ${site}. Send it there; the new questions will come back here.`);
+    toast(`The request for ${n === 1 ? 'that question' : `those ${n} questions`} is in the ${site} message box. Add what should change if you like, and send it; only ${n === 1 ? 'it' : 'they'} will be replaced.`);
   } else if (viaChat) {
     toast(copied ? `Could not reach the ${site} message box. The request is copied: paste it there.` : `Could not reach the ${site} message box.`);
   } else {
@@ -679,6 +854,9 @@ async function requestRedo(viaChat: boolean) {
 
 /** Swaps rewritten questions into the quiz shown. */
 async function applyRedo(json: string, site: string): Promise<boolean> {
+  if (isAddAnswer(json)) {
+    return applyAdd(json, site);
+  }
   if (!quiz) {
     toast('Rewritten questions arrived, but there is no quiz here to put them in.');
     return false;
@@ -689,8 +867,13 @@ async function applyRedo(json: string, site: string): Promise<boolean> {
     return false;
   }
   const numbers = merged.replaced.map(i => i + 1);
-  pendingRedo = null;
-  void chrome.storage.session.remove(REDO_KEY);
+  // A new question asked for may still be on its way.
+  pendingRedo = pendingRedo?.add ? { keys: [], at: pendingRedo.at, add: pendingRedo.add } : null;
+  if (pendingRedo) {
+    void chrome.storage.session.set({ [REDO_KEY]: pendingRedo });
+  } else {
+    void chrome.storage.session.remove(REDO_KEY);
+  }
   recentlyUpdated.clear();
   for (const question of merged.quiz.questions.filter((_, i) => merged.replaced.includes(i))) {
     recentlyUpdated.add(questionKey(question));
@@ -752,7 +935,7 @@ function tour() {
       before: () => showView('write'),
       target: () => shown('#sendToChat') ?? shown('#openChats'),
       title: '2. Send it to the chat',
-      text: 'Open ChatGPT, Claude or Gemini with this panel beside it (Alt+Shift+Q there opens it) and click Add to the chat. The prompt goes into the message box; nothing is sent until you send it, with your material attached.',
+      text: 'Open ChatGPT, Claude or Gemini with this panel beside it (open it there with Alt+Shift+Q on Windows, or ⌥⇧Q, Option+Shift+Q, on a Mac) and click Add to the chat. The prompt goes into the message box; nothing is sent until you send it, with your material attached.',
     },
     {
       before: () => {
@@ -920,11 +1103,67 @@ function wireEditorKeys(root: HTMLElement, save: () => void) {
   });
 }
 
+/**
+ * "Insert…": an equation (one line, or several lined up at =, on the left, centered or on the right,
+ * a system, or cases with conditions) or a table, put where the cursor was in the question or answer
+ * last typed in.
+ */
+function insertMenu(fallback: HTMLTextAreaElement): HTMLSelectElement {
+  const menu = el('select', { className: 'insert-menu' });
+  menu.setAttribute('aria-label', 'Insert an equation or a table');
+  menu.append(
+    el('option', { value: '' }, 'Insert…'),
+    el('optgroup', { label: 'Equation' }, ...EQUATION_TEMPLATES.map((t, i) => el('option', { value: String(i) }, t.label))),
+    el('option', { value: 'table' }, 'Table'),
+  );
+  let target = fallback;
+  queueMicrotask(() => menu.closest('li')?.addEventListener('focusin', event => {
+    if (event.target instanceof HTMLTextAreaElement) {
+      target = event.target;
+    }
+  }));
+  menu.addEventListener('change', () => {
+    const choice = menu.value;
+    menu.value = '';
+    if (!choice) {
+      return;
+    }
+    const snippet = choice === 'table' ? TABLE_TEMPLATE : EQUATION_TEMPLATES[Number(choice)]!.tex;
+    const block = choice === 'table' || snippet.startsWith('$$');
+    const start = target.selectionStart;
+    const end = target.selectionEnd;
+    const before = target.value.slice(0, start);
+    const after = target.value.slice(end);
+    const text = block ? `${before && !before.endsWith('\n') ? '\n' : ''}${snippet}${after && !after.startsWith('\n') ? '\n' : ''}` : snippet;
+    target.focus();
+    target.setRangeText(text, start, end, 'end');
+    target.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  return menu;
+}
+
 /** A question opened for editing: its text, its answers (the letter marks the correct one), and feedback. */
 function questionEditor(question: QuizQuestion, index: number): HTMLLIElement {
   const options: OptionTuple[] = structuredClone(question.options);
   const text = el('textarea', { className: 'grow code-input', value: question.question, rows: 2 });
   text.setAttribute('aria-label', `Question ${index + 1} text`);
+  // How the question will look, while it has equations or a table.
+  const look = el('div', { className: 'canvas-html edit-look' });
+  look.setAttribute('aria-label', 'How the question will look');
+  const showLook = () => {
+    const rich = hasMath(text.value) || /\|.*\n\s*\|?\s*:?-+/.test(text.value);
+    look.hidden = !rich;
+    if (rich) {
+      look.innerHTML = formatRichText(text.value, renderer(), settings.defaultLanguage);
+      typesetMath(look);
+    }
+  };
+  let lookTimer: number | undefined;
+  text.addEventListener('input', () => {
+    clearTimeout(lookTimer);
+    lookTimer = window.setTimeout(showLook, 250);
+  });
+  showLook();
   const rows = el('div', { className: 'edit-options' });
   const error = el('p', { className: 'edit-error' });
   error.setAttribute('role', 'alert');
@@ -984,8 +1223,10 @@ function questionEditor(question: QuizQuestion, index: number): HTMLLIElement {
   const item = el(
     'li',
     { className: 'question editing' },
-    el('div', { className: 'question-head' }, el('span', {}, `Question ${index + 1}`), el('span', { className: 'fine' }, 'Code goes in ```python fences; `backticks` for short code')),
+    el('div', { className: 'question-head' }, el('span', {}, `Question ${index + 1}`), insertMenu(text)),
+    el('p', { className: 'fine edit-tip' }, 'Code goes in ```python fences, short code in `backticks`, and math between \\( \\) or $$ $$.'),
     text,
+    look,
     el('div', { className: 'label' }, 'Answers: click a letter to mark the correct one'),
     rows,
     addAnswer,
@@ -996,6 +1237,23 @@ function questionEditor(question: QuizQuestion, index: number): HTMLLIElement {
   return item;
 }
 
+/**
+ * In the side panel: keeps a line open to the background, named for the chat tab it is beside, so the
+ * toolbar icon and the shortcut know to close it. If the background restarts, the line is opened again.
+ */
+async function tellPanelOpen() {
+  // The tab in front when the panel opened is the one it belongs to; it stays that tab's panel.
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }).catch(() => []);
+  if (tab?.id === undefined) {
+    return;
+  }
+  const connect = () => {
+    const port = chrome.runtime.connect({ name: `qtiq-panel:${tab.id}` });
+    port.onDisconnect.addListener(() => setTimeout(connect, 300));
+  };
+  connect();
+}
+
 function revalidate() {
   editing = null;
   const result = validateQuiz(draft.json);
@@ -1004,6 +1262,241 @@ function revalidate() {
   renderStatus();
   renderPreview();
   updateExportNote();
+  keepQuiz();
+}
+
+// ---- saved quizzes: each quiz is kept in the browser as it changes ----
+
+let library: SavedQuiz[] = [];
+/** Set in a tab's own sessionStorage once it has started: a reload is not a new tab. */
+const TAB_STARTED_KEY = 'qtiq:tab-started';
+let keepTimer: number | undefined;
+
+/** Saves the quiz shown (after a pause), as its own entry; a different quiz gets a new one. */
+function keepQuiz() {
+  renderSavedNote();
+  renderSaved();
+  clearTimeout(keepTimer);
+  if (!quiz || !draft.keep) {
+    return;
+  }
+  keepTimer = window.setTimeout(() => void keepNow(), 500);
+}
+
+async function keepNow() {
+  clearTimeout(keepTimer);
+  if (!quiz || !draft.keep) {
+    return;
+  }
+  library = await loadLibrary();
+  const entry = library.find(q => q.id === draft.savedId);
+  // Pasted over with a quiz that shares nothing with the saved one: that is a new quiz, kept apart.
+  const keys = new Set(quiz.questions.map(questionKey));
+  const old = entry ? validateQuiz(entry.json).quiz : null;
+  const unrelated = !!old && old.title !== quiz.title && !old.questions.some(q => keys.has(questionKey(q)));
+  if (!entry || unrelated) {
+    draft.savedId = entry || !draft.savedId ? crypto.randomUUID() : draft.savedId;
+    persistDraft();
+  }
+  const json = draft.json;
+  const setup = setupOf(draft, settings);
+  if (entry && !unrelated && entry.json === json && entry.name === draft.quizName && JSON.stringify(entry.setup) === JSON.stringify(setup)) {
+    return;
+  }
+  library = withSaved(library, { id: draft.savedId, title: quiz.title, questions: quiz.questions.length, json, name: draft.quizName, savedAt: Date.now(), setup });
+  await saveLibrary(library);
+  renderSaved();
+  renderSavedNote();
+}
+
+/** Under the quiz: where it is kept, and the way to start a new one. */
+function renderSavedNote() {
+  const note = $('savedNote');
+  note.hidden = !quiz;
+  if (!quiz) {
+    return;
+  }
+  $('savedText').textContent = draft.keep ? 'Saved in this browser. See Saved for all your quizzes.' : 'Not kept in this browser.';
+  $('savedKeep').textContent = draft.keep ? "Don't keep" : 'Keep it';
+}
+
+async function setKeep(keep: boolean) {
+  draft.keep = keep;
+  if (!keep && draft.savedId) {
+    library = (await loadLibrary()).filter(q => q.id !== draft.savedId);
+    await saveLibrary(library);
+    draft.savedId = '';
+    await dropUnusedImages();
+  }
+  persistDraft();
+  renderSaved();
+  if (keep) {
+    await keepNow();
+  }
+  renderSavedNote();
+  toast(keep ? 'Kept in this browser.' : 'Not kept: it is gone from Saved. Download a zip to keep a copy.');
+}
+
+/** Images that no quiz uses any more: not the one shown, not a saved one. */
+async function dropUnusedImages() {
+  const used = new Set<string>();
+  for (const json of [draft.json, ...library.map(q => q.json)]) {
+    for (const question of validateQuiz(json).quiz?.questions ?? []) {
+      used.add(questionKey(question));
+    }
+  }
+  for (const image of images.filter(i => !used.has(i.questionKey))) {
+    await removeImage(image.id);
+    forgetImageUrl(image.id);
+  }
+  images = images.filter(i => used.has(i.questionKey));
+}
+
+/** Starts afresh: an empty quiz and settings. The last quiz stays in Saved. */
+async function startNew(message = 'A new quiz. Your last one is in Saved.') {
+  clearTimeout(keepTimer);
+  if (quiz && draft.keep) {
+    await keepNow();
+  }
+  draft = { ...structuredClone(DEFAULT_DRAFT), snippetCode: draft.snippetCode, snippetLanguage: draft.snippetLanguage };
+  undoStack.length = 0;
+  redoPick.clear();
+  pendingRedo = null;
+  void chrome.storage.session.remove(REDO_KEY);
+  fillPromptForm();
+  $<HTMLTextAreaElement>('json').value = '';
+  $<HTMLInputElement>('quizName').value = '';
+  persistDraft();
+  flushDraft();
+  revalidate();
+  showView(narrow.matches ? 'write' : 'quiz');
+  active = 'build';
+  renderFolds();
+  window.scrollTo(0, 0);
+  toast(message);
+}
+
+/** Puts a saved quiz (or one from a zip) in front, to go on working on it. */
+async function openQuiz(entry: SavedQuiz) {
+  clearTimeout(keepTimer);
+  if (quiz && draft.keep && draft.savedId !== entry.id) {
+    await keepNow();
+  }
+  draft.json = entry.json;
+  draft.quizName = entry.name;
+  draft.savedId = entry.id;
+  draft.keep = true;
+  // Everything around it comes back too: step 1, the prompt and the export settings.
+  const setup = cleanSetup(entry.setup);
+  if (setup) {
+    Object.assign(draft, structuredClone(setup.fields));
+    fillPromptForm();
+    followSettings(setup.settings);
+    persistSettings();
+  }
+  undoStack.length = 0;
+  redoPick.clear();
+  $<HTMLTextAreaElement>('json').value = draft.json;
+  $<HTMLInputElement>('quizName').value = draft.quizName;
+  persistDraft();
+  flushDraft();
+  revalidate();
+  showView('quiz');
+  previewFoldedByUser = false;
+  active = 'preview';
+  renderFolds();
+  window.scrollTo(0, 0);
+  toast(`“${entry.title}” is open.`);
+}
+
+async function openZip(file: File) {
+  try {
+    const project = await openProjectZip(file);
+    for (const image of project.images) {
+      if (!images.some(i => i.questionKey === image.questionKey && i.name === image.name)) {
+        const added = await addImage(image.questionKey, new File([image.data], image.name, { type: image.type }));
+        added.alt = image.alt;
+        await updateImage(added);
+        images.push(added);
+      }
+    }
+    const entry: SavedQuiz = { id: crypto.randomUUID(), title: project.quiz.title, questions: project.quiz.questions.length, json: quizToJson(project.quiz), name: project.name === project.quiz.title ? '' : project.name, savedAt: Date.now(), setup: cleanSetup(project.setup) ?? undefined };
+    library = withSaved(await loadLibrary(), entry);
+    await saveLibrary(library);
+    renderSaved();
+    await openQuiz(entry);
+  } catch (error) {
+    toast((error as Error).message);
+  }
+}
+
+function savedDate(at: number): string {
+  const date = new Date(at);
+  const today = new Date();
+  return date.toDateString() === today.toDateString()
+    ? `today, ${date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+    : date.toLocaleDateString([], { month: 'short', day: 'numeric', year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+}
+
+/** The Saved tab: each quiz, to open, download or delete. */
+function renderSaved() {
+  const list = $('savedList');
+  $('savedEmpty').hidden = library.length > 0;
+  list.replaceChildren(...library.map(entry => {
+    const current = entry.id === draft.savedId && !!quiz;
+    const open = el('button', { type: 'button', className: 'small', textContent: current ? 'Open now' : 'Open', disabled: current });
+    open.setAttribute('aria-label', `Open ${entry.title}`);
+    open.addEventListener('click', () => void openQuiz(entry));
+    const download = el('button', { type: 'button', className: 'small', textContent: 'Download .zip' });
+    download.setAttribute('aria-label', `Download ${entry.title}`);
+    download.addEventListener('click', async () => {
+      const saved = validateQuiz(entry.json).quiz;
+      if (!saved) {
+        toast('This saved quiz could not be read.');
+        return;
+      }
+      try {
+        const own = cleanSetup(entry.setup)?.settings ?? settings;
+        const render = createCodeRenderer({ themeId: own.codeTheme, lineNumbers: own.lineNumbers, fontSize: own.fontSize });
+        await downloadQuizZip(saved, entry.name || saved.title, own, render, images, entry.setup);
+        toast('Zip downloaded. Import it in Canvas, or open it here again later.');
+      } catch (error) {
+        toast(`Could not make the zip: ${(error as Error).message}`);
+      }
+    });
+    const remove = el('button', { type: 'button', className: 'small delete', textContent: 'Delete' });
+    remove.setAttribute('aria-label', `Delete ${entry.title}`);
+    let armed = 0;
+    remove.addEventListener('click', async () => {
+      // A second click within a few seconds deletes: there is no undo.
+      if (Date.now() - armed > 4000) {
+        armed = Date.now();
+        remove.textContent = 'Delete for good?';
+        remove.classList.add('armed');
+        setTimeout(() => {
+          remove.textContent = 'Delete';
+          remove.classList.remove('armed');
+        }, 4000);
+        return;
+      }
+      library = (await loadLibrary()).filter(q => q.id !== entry.id);
+      await saveLibrary(library);
+      if (entry.id === draft.savedId) {
+        draft.savedId = '';
+        draft.keep = false;
+        persistDraft();
+      }
+      await dropUnusedImages();
+      renderSaved();
+      renderSavedNote();
+      toast(`Deleted “${entry.title}”.`);
+    });
+    return el('li', { className: current ? 'current' : '' },
+      el('div', { className: 'saved-info' },
+        el('strong', {}, entry.title),
+        el('span', { className: 'fine' }, `${entry.questions} question${entry.questions === 1 ? '' : 's'} · ${savedDate(entry.savedAt)}${current ? ' · open now' : ''}`)),
+      el('div', { className: 'saved-buttons' }, open, download, remove));
+  }));
 }
 
 // ---- code style ----
@@ -1030,12 +1523,18 @@ function exportName(): string {
   return draft.quizName.trim() || quiz?.title || 'quiz';
 }
 
+function quizHasMath(q: Quiz): boolean {
+  return q.questions.some(question => hasMath(question.question) || question.options.some(o => hasMath(o[0]) || hasMath(o[2])));
+}
+
 function updateExportNote() {
   const note = $('exportNote');
   if (!quiz) {
+    $('equationsField').hidden = true;
     note.textContent = draft.json.trim() ? 'Fix the problems in step 2 to export.' : '';
     return;
   }
+  $('equationsField').hidden = !quizHasMath(quiz);
   const keys = new Set(quiz.questions.map(questionKey));
   const imageCount = images.filter(image => keys.has(image.questionKey)).length;
   note.textContent = exportSummary(quiz, exportName(), settings.pointsPerQuestion, imageCount);
@@ -1048,7 +1547,7 @@ async function download() {
   const button = $<HTMLButtonElement>('download');
   button.disabled = true;
   try {
-    await downloadQuizZip(quiz, exportName(), settings, renderer(), images);
+    await downloadQuizZip(quiz, exportName(), settings, renderer(), images, setupOf(draft, settings));
     toast('Zip downloaded. Import it in Canvas.');
   } catch (error) {
     toast(`Could not make the zip: ${(error as Error).message}`);
@@ -1116,6 +1615,12 @@ function takeChatQuiz(sent: PanelQuiz | undefined) {
     return;
   }
   undoStack.length = 0;
+  // A quiz from the chat is a quiz of its own: the one before stays in Saved.
+  if (quiz && draft.keep) {
+    void keepNow();
+  }
+  draft.savedId = '';
+  draft.keep = true;
   draft.json = sent.json;
   draft.quizName = '';
   $<HTMLTextAreaElement>('json').value = draft.json;
@@ -1162,6 +1667,7 @@ function followSettings(next: Settings) {
   $<HTMLInputElement>('pointsPerQuestion').value = String(settings.pointsPerQuestion);
   $<HTMLSelectElement>('allowedAttempts').value = String(settings.allowedAttempts);
   $<HTMLInputElement>('shuffleAnswers').checked = settings.shuffleAnswers;
+  $<HTMLSelectElement>('equations').value = settings.equations;
   renderThemeSample();
   renderPreview();
   renderSnippet();
@@ -1189,7 +1695,7 @@ async function init() {
   }
 
   // view tabs and page theme
-  for (const tab of document.querySelectorAll<HTMLButtonElement>('.view-tab')) {
+  for (const tab of document.querySelectorAll<HTMLButtonElement>('.view-tab[data-view]')) {
     tab.addEventListener('click', () => showView(tab.dataset.view ?? 'quiz'));
   }
   renderThemeToggle();
@@ -1207,7 +1713,26 @@ async function init() {
   });
   $('openTab').addEventListener('click', () => {
     flushDraft();
-    void chrome.tabs.create({ url: chrome.runtime.getURL('options.html') });
+    // The same work, in a tab: not a new quiz.
+    void chrome.tabs.create({ url: chrome.runtime.getURL('options.html?continue') });
+  });
+  // Saved quizzes.
+  library = await loadLibrary();
+  onLibraryChanged(next => {
+    library = next;
+    renderSaved();
+  });
+  $('savedKeep').addEventListener('click', () => void setKeep(!draft.keep));
+  $('newQuiz').addEventListener('click', () => void startNew());
+  $('newQuiz2').addEventListener('click', () => void startNew());
+  $('openZip').addEventListener('click', () => $<HTMLInputElement>('zipFile').click());
+  $<HTMLInputElement>('zipFile').addEventListener('change', () => {
+    const input = $<HTMLInputElement>('zipFile');
+    const file = input.files?.[0];
+    input.value = '';
+    if (file) {
+      void openZip(file);
+    }
   });
   $('goQuiz').addEventListener('click', () => {
     showView('quiz');
@@ -1217,7 +1742,7 @@ async function init() {
   $('changeShortcut').addEventListener('click', () => void chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }));
   void chrome.commands?.getAll().then(commands => {
     const shortcut = commands.find(c => c.name === 'open-side-panel')?.shortcut;
-    $('shortcut').textContent = shortcut || 'no shortcut set';
+    showShortcut($('shortcut'), shortcut);
   });
 
   // step 1
@@ -1330,15 +1855,14 @@ async function init() {
   $('foldBuild').addEventListener('click', () => toggleFold('build'));
   $('editDetails').addEventListener('click', () => startEditing('details'));
   $('tryQuiz').addEventListener('click', tryQuiz);
-  $('redoSend').addEventListener('click', () => void requestRedo(true));
-  $('redoCopy').addEventListener('click', () => void requestRedo(false));
+  $('redoSend').addEventListener('click', () => void requestRedo());
   $('redoClear').addEventListener('click', () => {
     redoPick.clear();
     renderPreview();
   });
   $('undoEdit').addEventListener('click', () => void undoEdit());
   $('foldPreview').addEventListener('click', () => toggleFold('preview'));
-  setupDeckDrag();
+  setupDeck();
   $('previewDownload').addEventListener('click', () => $('download').click());
   setupGlassLight();
   if (chrome.tabs) {
@@ -1353,7 +1877,33 @@ async function init() {
     window.addEventListener('focus', () => void findChatTab());
   }
 
-  // step 2
+  // step 2: the JSON stays out of sight; an answer is pasted onto the zone (or comes from the chat).
+  const takePasted = (text: string) => {
+    if (!text.trim()) {
+      toast('The clipboard is empty. Copy the AI\'s answer first.');
+      return;
+    }
+    const box = $<HTMLTextAreaElement>('json');
+    box.value = text;
+    box.dispatchEvent(new Event('input'));
+  };
+  if (/Mac|iPhone|iPad/.test(navigator.platform)) {
+    $('pasteZone').querySelector('kbd')!.textContent = '⌘V';
+  } else {
+    $('pasteZone').querySelector('kbd')!.textContent = 'Ctrl+V';
+  }
+  $('pasteZone').addEventListener('paste', event => {
+    event.preventDefault();
+    takePasted(event.clipboardData?.getData('text/plain') ?? '');
+  });
+  $('pasteButton').addEventListener('click', async () => {
+    try {
+      takePasted(await navigator.clipboard.readText());
+    } catch {
+      $('pasteZone').focus();
+      toast('Press ⌘V (Ctrl+V) to paste.');
+    }
+  });
   const json = $<HTMLTextAreaElement>('json');
   json.value = draft.json;
   let validateTimer: number | undefined;
@@ -1449,6 +1999,12 @@ async function init() {
     settings.shuffleAnswers = shuffle.checked;
     persistSettings();
   });
+  const equations = $<HTMLSelectElement>('equations');
+  equations.value = settings.equations;
+  equations.addEventListener('change', () => {
+    settings.equations = equations.value === 'image' ? 'image' : 'latex';
+    persistSettings();
+  });
   $('download').addEventListener('click', () => void download());
 
   // snippet
@@ -1473,12 +2029,38 @@ async function init() {
   // In the panel, start where the work is: writing the prompt, or checking a quiz already pasted.
   showView(narrow.matches && !draft.json.trim() ? 'write' : 'quiz');
 
+  renderSaved();
+  renderSavedNote();
+  // A new tab starts a new quiz (the last one is in Saved). Not on a reload of the same tab, and not
+  // when the side panel hands its work to a tab (?continue). The side panel itself goes on as it was.
+  const params = new URLSearchParams(location.search);
+  const inTab = !!(await chrome.tabs?.getCurrent?.().catch(() => undefined));
+  if (!inTab) {
+    void tellPanelOpen();
+  }
+  if (inTab && !sessionStorage.getItem(TAB_STARTED_KEY)) {
+    sessionStorage.setItem(TAB_STARTED_KEY, '1');
+    if (!params.has('continue') && (draft.json.trim() || draft.title.trim())) {
+      await startNew(quiz && draft.keep ? 'A new quiz. Your last one is in Saved.' : 'A new quiz.');
+    }
+  }
+  if (params.has('continue')) {
+    history.replaceState(null, '', location.pathname);
+  }
   if (typeof chrome !== 'undefined' && chrome.storage?.local) {
     // Listen first, then read: a quiz sent while this page loads is not missed.
     pendingRedo = ((await chrome.storage.session.get(REDO_KEY))[REDO_KEY] as PendingRedo | undefined) ?? null;
+    imageWait = ((await chrome.storage.session.get(IMAGE_WAIT_KEY))[IMAGE_WAIT_KEY] as PendingImage | undefined) ?? null;
     chrome.storage.session.onChanged.addListener(changes => {
       if (REDO_KEY in changes) {
         pendingRedo = (changes[REDO_KEY]?.newValue as PendingRedo | undefined) ?? null;
+      }
+      if (IMAGE_WAIT_KEY in changes) {
+        imageWait = (changes[IMAGE_WAIT_KEY]?.newValue as PendingImage | undefined) ?? null;
+        renderPreview();
+      }
+      if (IMAGE_DONE_KEY in changes) {
+        void takeChatImage(changes[IMAGE_DONE_KEY]?.newValue as ImageDone | undefined);
       }
       takeChatQuiz(changes[PANEL_KEY]?.newValue as PanelQuiz | undefined);
     });
@@ -1488,6 +2070,7 @@ async function init() {
   }
   document.body.dataset.ready = 'true';
   $('startTour').addEventListener('click', tour);
+  $('tourTab').addEventListener('click', tour);
   // First run: the install opens the app with ?tour.
   if (new URLSearchParams(location.search).has('tour') && !localStorage.getItem(TOURED_KEY)) {
     history.replaceState(null, '', location.pathname);

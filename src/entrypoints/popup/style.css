@@ -98,3 +98,63 @@ button:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
+
+button.tour {
+  width: 100%;
+  margin-top: 10px;
+  border-color: transparent;
+  background: var(--brand);
+  color: #fff;
+}
+
+:root[data-theme='dark'] button.tour {
+  color: #16142a;
+}
+
+button.tour:hover {
+  color: inherit;
+  filter: brightness(1.08);
+}
+
+/* As a page in a tab: the same card, in the middle. */
+body.page {
+  display: grid;
+  place-items: center;
+  width: auto;
+  min-height: 100vh;
+}
+
+body.page main {
+  width: 340px;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  background: var(--field);
+  box-shadow: 0 20px 50px -20px rgb(0 0 0 / 0.25);
+}
+
+h1 {
+  margin: 12px 0 0;
+  font-size: 17px;
+  letter-spacing: -0.01em;
+}
+
+.note {
+  margin: 8px 2px 0;
+  font-size: 12px;
+}
+
+/* Seen before: the reminder leads, and the tour is a quieter offer. */
+body.again .note {
+  display: none;
+}
+
+body.again button.tour {
+  border-color: var(--edge);
+  background: var(--field);
+  color: var(--fg);
+}
+
+body.again button.tour:hover {
+  color: var(--brand);
+  filter: none;
+}

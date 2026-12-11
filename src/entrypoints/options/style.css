@@ -746,8 +746,33 @@ button.quiet {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   padding: 2px 2px 4px;
+}
+
+/* The title and its buttons stay in view while the questions scroll, so Redo is always at hand. */
+.quiz-head:has(.redo-send:not([hidden])) {
+  position: sticky;
+  top: 64px;
+  z-index: 4;
+  margin: 0 -8px;
+  padding: 10px 10px 8px;
+  border-radius: 16px;
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  backdrop-filter: blur(18px) saturate(1.6);
+  box-shadow: inset 0 1px 0 var(--rim-1), 0 8px 24px -12px var(--deck-shadow);
+}
+
+.quiz-head-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.question:has(button.redo-pick[aria-pressed='true']) {
+  border-color: color-mix(in srgb, var(--brand) 55%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 16%, transparent);
 }
 
 .quiz-head-text {
@@ -764,8 +789,10 @@ button.quiet {
 .quiz-head-actions,
 .question-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
-  flex: none;
+  min-width: 0;
 }
 
 /* ---- editing in the preview ---- */
@@ -1385,7 +1412,8 @@ fieldset.group legend {
   #view-quiz.deck {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    --peek: clamp(230px, 24vw, 340px);
+    /* Build's title strip, and no more, shows beside Preview. */
+    --peek: 58px;
     overflow-x: clip;
     overflow-clip-margin: 24px;
   }
@@ -1393,6 +1421,12 @@ fieldset.group legend {
   #view-quiz.deck > .panel {
     grid-area: 1 / 1;
     min-width: 0;
+    /* Each card as tall as its own content; the covered one stretches to the open one (below). */
+    align-self: start;
+  }
+
+  #view-quiz.deck > .panel.folded {
+    align-self: stretch;
   }
 
   .panel.deck-back {
@@ -1416,22 +1450,21 @@ fieldset.group legend {
     transform: translateX(calc(100% - 64px));
   }
 
-  /* What shows of a covered card says it can be brought forward. */
-  .panel.folded:not([aria-disabled]) {
-    cursor: pointer;
-  }
-
+  /* Covered, a card's content hides behind the other; only its strip shows. */
+  /* Once it has slid away, a covered card's content takes no room either, so the page is only as
+     long as the open card, and the covered one's strip runs alongside it. */
   .panel.folded > .panel-body {
-    opacity: 0.75;
-    transition: opacity 0.3s;
-  }
-
-  .panel.folded:hover > .panel-body {
-    opacity: 0.9;
+    visibility: hidden;
+    max-height: 0;
+    overflow: hidden;
+    transition: visibility 0s 0.55s, max-height 0s 0.55s;
   }
 
   .panel-build > .steps {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    /* The tall step 1 spans all three rows; the last row takes its extra height, so the cards on the
+       right stay together instead of spreading out beside it. */
+    grid-template-rows: auto auto 1fr;
     align-items: start;
   }
 
@@ -1439,22 +1472,6 @@ fieldset.group legend {
     grid-row: span 3;
   }
 
-  .strip:not([aria-disabled='true']) {
-    cursor: grab;
-    touch-action: pan-y;
-  }
-
-  /* Picked up: it follows the pointer, above the rest, until it is dropped. */
-  .panel.dragging {
-    z-index: 10 !important;
-    transition: none;
-    box-shadow: inset 0 1px 0 var(--rim-1), var(--shadow-float);
-    user-select: none;
-  }
-
-  .panel.dragging > .strip {
-    cursor: grabbing;
-  }
 }
 
 /* Too narrow for two cards side by side: they stack, and each strip becomes a header bar. */
@@ -1520,6 +1537,7 @@ fieldset.group legend {
 
   .deck.preview-folded .panel-build > .steps {
     grid-template-columns: 1fr;
+    grid-template-rows: none;
   }
 
   .deck.preview-folded .panel-build .part-write {
@@ -1555,9 +1573,22 @@ fieldset.group legend {
   }
 
   .view-tab {
-    flex: 1;
-    padding: 0 6px;
-    font-size: 12.5px;
+    flex: 1 1 auto;
+    padding: 0 5px;
+    font-size: 12px;
+  }
+
+  /* Tour, Help and Support: small round icons, so the words fit. */
+  .view-tab.icon-narrow {
+    flex: 0 0 24px;
+    padding: 0;
+    font-size: 13.5px;
+  }
+
+  .view-tab.icon-narrow svg {
+    width: 16px;
+    height: 16px;
+    vertical-align: -3px;
   }
 
   .icon-button {
@@ -1678,16 +1709,11 @@ a.button:focus-visible {
   outline: none;
 }
 
-/* ---- redo: questions picked for the AI to rewrite ---- */
+/* ---- redo: questions selected for the AI to rewrite ---- */
 button[aria-pressed='true'].small {
   border-color: var(--brand);
   background: var(--tint);
   color: var(--brand);
-}
-
-.question.picked {
-  border-color: color-mix(in srgb, var(--brand) 55%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 16%, transparent);
 }
 
 .question.updated {
@@ -1704,39 +1730,6 @@ button[aria-pressed='true'].small {
   font-weight: 700;
   color: var(--brand);
   white-space: nowrap;
-}
-
-.redo-bar {
-  position: sticky;
-  bottom: 12px;
-  z-index: 3;
-  display: grid;
-  gap: 8px;
-  margin-top: 12px;
-  padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--brand) 40%, transparent);
-  border-radius: 18px;
-  background: var(--glass-strong);
-  -webkit-backdrop-filter: blur(18px) saturate(1.6);
-  backdrop-filter: blur(18px) saturate(1.6);
-  box-shadow: inset 0 1px 0 var(--rim-1), var(--shadow);
-}
-
-.redo-top,
-.redo-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.redo-top strong {
-  margin-right: auto;
-  font-size: 13.5px;
-}
-
-.redo-bar p {
-  margin: 0;
 }
 
 /* ---- support ---- */
@@ -2591,4 +2584,321 @@ button.slot-option {
   margin-top: 8px;
   font-size: 12.5px;
   color: var(--soft);
+}
+
+/* Delete, quiet until pointed at. */
+.question-actions button.delete:hover:not(:disabled),
+.question-actions button.delete:focus-visible {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+/* ---- between questions: a place to ask the chat for a new one, there when pointed at ---- */
+.question {
+  position: relative;
+}
+
+button.add-between {
+  position: absolute;
+  z-index: 3;
+  top: -13px;
+  left: 18px;
+  right: 18px;
+  display: grid;
+  place-items: center;
+  width: auto;
+  height: 14px;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+button.add-between.below {
+  top: auto;
+  bottom: -14px;
+}
+
+/* The line across the gap, and the pill on it. */
+button.add-between::before {
+  content: '';
+  position: absolute;
+  inset: 50% 0 auto;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--brand) 55%, transparent);
+}
+
+button.add-between span {
+  position: relative;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: var(--brand);
+  color: var(--brand-ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px -4px color-mix(in srgb, var(--brand) 60%, transparent);
+}
+
+button.add-between:hover:not(:disabled),
+button.add-between:focus-visible,
+button.add-between.waiting {
+  opacity: 1;
+  outline: none;
+}
+
+button.add-between:active:not(:disabled) {
+  transform: none;
+}
+
+button.add-between.waiting span {
+  background: var(--field);
+  color: var(--brand);
+  border: 1px dashed var(--brand);
+  animation: waiting 1.6s ease-in-out infinite;
+}
+
+@keyframes waiting {
+  50% { opacity: 0.55; }
+}
+
+button.add-between:disabled {
+  display: none;
+}
+
+/* ---- saved quizzes ---- */
+.saved-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 2px 0 12px;
+  padding: 7px 8px 7px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--row);
+  font-size: 12.5px;
+  color: var(--soft);
+}
+
+.saved-note span {
+  margin-right: auto;
+}
+
+.saved-note span::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--good);
+  vertical-align: 1px;
+}
+
+.saved-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.saved-actions button {
+  width: auto;
+  padding: 0 16px;
+}
+
+.saved-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.saved-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--row);
+}
+
+.saved-list li.current {
+  border-color: color-mix(in srgb, var(--brand) 50%, transparent);
+}
+
+.saved-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.saved-info strong {
+  overflow-wrap: anywhere;
+}
+
+.saved-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+button.delete.armed {
+  border-color: var(--bad);
+  background: var(--bad);
+  color: #fff;
+}
+
+/* ---- step 2: a place to paste the AI's answer; the JSON itself is tucked away ---- */
+.paste-zone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 22px 16px;
+  border: 1.5px dashed color-mix(in srgb, var(--brand) 40%, var(--edge));
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--brand) 4%, transparent);
+  color: var(--soft);
+  font-size: 13px;
+  text-align: center;
+  cursor: text;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.paste-zone:hover,
+.paste-zone:focus-visible,
+.paste-zone:focus-within {
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 8%, transparent);
+  outline: none;
+}
+
+.paste-zone svg {
+  width: 22px;
+  height: 22px;
+  color: var(--brand);
+}
+
+.paste-zone button.small {
+  width: auto;
+  padding: 0 14px;
+}
+
+.json-more {
+  margin-top: 10px;
+}
+
+.json-more textarea {
+  margin-top: 6px;
+}
+
+.help .saved-list {
+  margin: 0;
+  padding: 0;
+}
+
+.help .saved-list li {
+  margin: 0;
+}
+
+/* The narrowest side panel: the logo gives its room to the tabs; past that, they scroll. */
+@media (max-width: 390px) {
+  .brand {
+    display: none;
+  }
+
+  .views {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}
+
+/* ---- equations and tables ---- */
+
+.canvas-html table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  width: max-content;
+}
+
+.canvas-html td {
+  border-color: color-mix(in srgb, var(--fg) 22%, transparent) !important;
+}
+
+.canvas-html .math.display {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.canvas-html .katex-display {
+  margin: 8px 0;
+}
+
+.canvas-html .katex {
+  font-size: 1.08em;
+}
+
+.question-head .insert-menu {
+  flex: 0 0 auto;
+  width: auto;
+  height: 30px;
+  padding: 0 28px 0 10px;
+  font-size: 12.5px;
+}
+
+.edit-tip {
+  margin: 0;
+}
+
+.edit-look {
+  padding: 10px 12px;
+  border: 1px dashed var(--edge);
+  border-radius: 11px;
+  background: var(--row);
+}
+
+.edit-look::before {
+  content: 'How it will look';
+  display: block;
+  margin-bottom: 4px;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+/* ---- Add image: upload, or have the chat make one ---- */
+
+.image-choices {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--brand) 30%, var(--edge));
+  border-radius: 14px;
+  background: var(--tint);
+}
+
+.image-choices .fine {
+  margin: 0;
+}
+
+.image-choice-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }

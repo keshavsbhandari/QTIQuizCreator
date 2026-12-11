@@ -42,6 +42,18 @@ test.beforeAll(async () => {
   let [worker] = context.serviceWorkers();
   worker ??= await context.waitForEvent('serviceworker');
   extId = worker.url().split('/')[2]!;
+  // Most tests fill in the form; the document has its own test.
+  await context.addInitScript(() => {
+    if (location.protocol === 'chrome-extension:' && !localStorage.getItem('qtiq:write-view')) {
+      localStorage.setItem('qtiq:write-view', 'form');
+    }
+  });
+  // The install opens the app in a tab, with its tour; it would take quizzes meant for the tests' pages.
+  const welcome = context.pages().find(p => p.url().includes('options.html'))
+    ?? (await context.waitForEvent('page', { timeout: 5000 }).catch(() => null));
+  if (welcome?.url().includes('options.html') || welcome?.url() === 'about:blank') {
+    await welcome.close();
+  }
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 });
 
@@ -59,9 +71,11 @@ async function paste(page: Page, json: string) {
 
 /** Wide, brings a card of the deck on top. */
 async function show(page: Page, card: 'Build' | 'Preview') {
+  await page.waitForTimeout(300); // The pasted quiz is checked after a short pause.
   if (((await page.locator(`#panel${card}`).getAttribute('class')) ?? '').includes('folded')) {
     await page.click(`#fold${card}`);
   }
+  await expect(page.locator(`#panel${card}`)).not.toHaveClass(/\bfolded\b/);
 }
 
 async function openApp(): Promise<Page> {
@@ -70,6 +84,95 @@ async function openApp(): Promise<Page> {
   await expect(page.locator('body[data-ready="true"]')).toBeVisible();
   return page;
 }
+
+test('step 1 as a document: colored slots edit the same settings, and the prompt can be rewritten', async () => {
+  const page = await openApp();
+  await page.evaluate(() => localStorage.setItem('qtiq:write-view', 'doc'));
+  await page.reload();
+  await expect(page.locator('body[data-ready="true"]')).toBeVisible();
+  const doc = page.locator('#docView');
+  await expect(doc).toBeVisible();
+  await expect(page.locator('#formView')).toBeHidden();
+  const prompt = page.locator('#promptText');
+  await page.locator('.more', { hasText: 'See and edit the prompt' }).locator('summary').click();
+
+  // Text slots are typed in place; the prompt and the form follow.
+  const title = doc.getByRole('textbox', { name: 'Quiz title' });
+  await title.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('Unit 9: Sorting');
+  await expect(prompt).toContainText('Title: Unit 9: Sorting');
+  await page.keyboard.press('Enter'); // On to the next slot.
+  await expect(doc.getByRole('textbox', { name: 'Description for students' })).toBeFocused();
+
+  // Numbers take digits only, and are kept in range.
+  const count = doc.getByRole('textbox', { name: 'How many questions' });
+  await count.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('1x2');
+  await expect(prompt).toContainText('Number of questions: 12');
+  await count.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('500');
+  await title.click();
+  await expect(count).toHaveText('100');
+
+  // Choices open a menu.
+  await doc.getByRole('button', { name: /^Difficulty:/ }).click();
+  await page.getByRole('option', { name: /challenging/ }).click();
+  await expect(prompt).toContainText('challenging question');
+  await expect(doc.getByRole('button', { name: /^Difficulty:/ })).toHaveText('challenging');
+  await doc.getByRole('button', { name: /^What the quiz is on:/ }).click();
+  await page.getByRole('option', { name: /a topic/ }).click();
+  await doc.getByRole('textbox', { name: 'Topic' }).click();
+  await page.keyboard.type('Merge sort');
+  await expect(prompt).toContainText('this topic: Merge sort');
+
+  // Kinds are tags: added from a menu, removed with ×. A code kind brings the code language line.
+  await expect(doc.getByRole('button', { name: /^Code language:/ })).toHaveCount(0);
+  await doc.getByRole('button', { name: '+ add a kind' }).click();
+  await page.getByRole('option', { name: /find the bug/ }).click();
+  await expect(doc.getByRole('button', { name: /^Code language:/ })).toBeVisible();
+  await expect(prompt).toContainText('Debugging questions');
+  await doc.getByRole('button', { name: 'Remove find the bug' }).click();
+  await expect(doc.getByRole('button', { name: /^Code language:/ })).toHaveCount(0);
+
+  // Each kind of input has its own color.
+  const color = (sel: string) => doc.locator(sel).first().evaluate(e => getComputedStyle(e).color);
+  const colors = new Set([await color('.slot.text'), await color('.slot.number'), await color('.slot.choice'), await color('.slot.kind'), await color('.slot.lang')]);
+  expect(colors.size).toBe(5);
+
+  // The form shows the same settings.
+  await page.click('.write-mode [data-mode="form"]');
+  await expect(page.locator('#title')).toHaveValue('Unit 9: Sorting');
+  await expect(page.locator('#numQuestions')).toHaveValue('100');
+  await expect(page.locator('input[name="difficulty"][value="challenging"]')).toBeChecked();
+  await page.fill('#title', 'Unit 9: Searching');
+  await page.click('.write-mode [data-mode="doc"]');
+  await expect(title).toHaveText('Unit 9: Searching');
+
+  // A saved config or an example loads into the document.
+  await page.selectOption('#preset', { index: 1 });
+  await expect(title).not.toHaveText('Unit 9: Searching');
+
+  // The prompt itself can be rewritten; that version is used until it is reset.
+  await prompt.click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.type('\nAlso: one question on bubble sort.');
+  await expect(page.locator('#promptEdited')).toBeVisible();
+  await page.click('#copyPrompt');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Also: one question on bubble sort.');
+  await page.click('#promptReset');
+  await expect(page.locator('#promptEdited')).toBeHidden();
+  await expect(prompt).not.toContainText('bubble sort');
+
+  await page.waitForTimeout(400); // The last change is saved after a pause; then start the next test afresh.
+  await page.evaluate(async () => {
+    localStorage.setItem('qtiq:write-view', 'form');
+    await chrome.storage.local.remove('qtiq:draft');
+  });
+  await page.close();
+});
 
 test('builds the prompt from the form', async () => {
   const page = await openApp();
@@ -323,7 +426,7 @@ test('page is light by default and the theme button switches to dark', async () 
   await page.close();
 });
 
-test('wide, the cards are a deck: Preview comes on top with a quiz, and strips drag to reorder', async () => {
+test('wide, the cards are a deck: Preview slides over Build with a quiz, and strips drag to reorder', async () => {
   const page = await openApp();
   await page.setViewportSize({ width: 1280, height: 860 });
   await page.evaluate(() => localStorage.removeItem('qtiq:deck-order'));
@@ -336,36 +439,41 @@ test('wide, the cards are a deck: Preview comes on top with a quiz, and strips d
   const box = async (sel: string) => (await page.locator(sel).boundingBox())!;
   const settled = () => page.waitForFunction(() => document.getElementById('panelPreview')!.getAnimations().length === 0 && document.getElementById('panelBuild')!.getAnimations().length === 0);
 
-  // No quiz: Build is open in two columns; Preview is a strip on top of its right edge, and stays shut.
+  // No quiz: Build is open in two columns; Preview is slid away right, to its strip, and stays there.
   await expect(build).not.toHaveClass(folded);
   await expect(preview).toHaveClass(folded);
   await expect(page.locator('#foldPreview')).toHaveAttribute('aria-disabled', 'true');
   await settled();
-  expect((await box('#panelPreview')).width).toBeLessThan(70);
-  expect((await box('#panelPreview')).x).toBeLessThan((await box('#panelBuild')).x + (await box('#panelBuild')).width); // overlaps
+  expect((await box('#panelPreview')).x).toBeGreaterThan(1150);
   expect((await box('.part-paste')).x - (await box('.part-write')).x).toBeGreaterThan(300);
+  await expect(page.locator('#previewBody')).toHaveJSProperty('inert', true);
   await page.click('#foldPreview', { force: true });
   await expect(preview).toHaveClass(folded);
 
-  // A quiz: Preview comes on top; Build is its strip, under Preview's edge. Download is right there.
+  // A quiz: Preview slides over Build from the right. Build is still there underneath, its strip and
+  // its left edge showing, but cannot be used until it is brought forward. Download is right there.
   await paste(page, JSON.stringify(QUIZ));
   await expect(preview).not.toHaveClass(folded);
   await expect(build).toHaveClass(folded);
   await expect(preview).toHaveCSS('z-index', '2');
   await settled();
-  expect((await box('#panelBuild')).width).toBeLessThan(70);
+  const over = await box('#panelPreview');
+  expect(over.x).toBeGreaterThan(200);
+  expect(over.x).toBeLessThan(400);
+  expect((await box('#panelBuild')).width).toBeGreaterThan(1000);
+  await expect(page.locator('#buildBody')).toHaveJSProperty('inert', true);
   const downloading = page.waitForEvent('download');
   await page.click('#previewDownload');
   expect((await downloading).suggestedFilename()).toMatch(/\.zip$/);
 
-  // Build's strip puts Build back on top.
-  await page.click('#foldBuild');
+  // A click on what shows of Build brings it forward; Preview slides back to its strip.
+  await page.mouse.click(over.x - 60, over.y + 300);
   await expect(build).not.toHaveClass(folded);
   await expect(preview).toHaveClass(folded);
   await page.click('#foldPreview');
   await expect(preview).not.toHaveClass(folded);
 
-  // Drag Preview's strip to the left of Build: Preview is first in the deck, and stays so after a reload.
+  // Drag Preview's strip left, past Build: Preview is first in the deck, and stays so after a reload.
   await page.evaluate(() => window.scrollTo(0, 0));
   await settled();
   const strip = await box('#foldPreview');
@@ -375,13 +483,14 @@ test('wide, the cards are a deck: Preview comes on top with a quiz, and strips d
   await page.mouse.up();
   await expect(preview).not.toHaveClass(folded); // A drag is not a click.
   await expect(page.locator('#toast')).toContainText('Preview is now first');
+  await expect(preview).toHaveClass(/deck-back/);
+  await expect(build).toHaveClass(/deck-front/);
   await settled();
-  expect((await box('#panelPreview')).x).toBeLessThan((await box('#panelBuild')).x);
+  expect((await box('#panelBuild')).x).toBeGreaterThan(1150); // Build, now on top, slid away to its strip.
   await page.reload();
   await page.waitForSelector('body[data-ready="true"]');
-  await settled();
-  expect((await box('#panelPreview')).x).toBeLessThan((await box('#panelBuild')).x);
-  await expect(build).toHaveCSS('z-index', '2'); // Now Build lies over Preview's edge.
+  await expect(build).toHaveClass(/deck-front/);
+  await expect(build).toHaveCSS('z-index', '2');
 
   // Narrower: the cards stack and fold in place, never both.
   await page.setViewportSize({ width: 900, height: 860 });
@@ -394,6 +503,111 @@ test('wide, the cards are a deck: Preview comes on top with a quiz, and strips d
   await page.close();
 });
 
+test('Try it: the choices step by step, remembered; one at a time with retries; code the student can restyle', async () => {
+  const page = await openApp();
+  await page.evaluate(() => {
+    localStorage.removeItem('qtiq:try');
+    localStorage.removeItem('qtiq:try-code');
+  });
+  await paste(page, JSON.stringify(QUIZ));
+  await page.click('#tryQuiz');
+  const dialog = page.locator('dialog.try');
+  await expect(dialog).toBeVisible();
+  const next = dialog.locator('.try-foot .main');
+
+  // The tour of choices: time, layout, then what a wrong answer does (which depends on the layout).
+  await expect(dialog).toContainText('Step 1 of 3');
+  await dialog.getByText('Just run a timer').click();
+  await next.click();
+  await dialog.getByText('All questions at once').click();
+  await next.click();
+  await expect(dialog.locator('h2')).toHaveText('Feedback');
+  await dialog.getByRole('button', { name: 'Back' }).click();
+  await dialog.getByText('One question at a time').click();
+  await next.click();
+  await expect(dialog.locator('h2')).toHaveText('When an answer is wrong');
+  await dialog.getByText('Keep trying until it is right').click();
+  await next.click();
+
+  // Playing: a clock, one question. A wrong answer is a hint and cannot be picked again; Next waits for the right one.
+  await expect(dialog.locator('.try-clock')).toBeVisible();
+  await expect(dialog.locator('.try-question')).toHaveCount(1);
+  const first = QUIZ.questions[0]!;
+  const wrong = first.options.find(o => o[1] !== '*')!;
+  const right = first.options.find(o => o[1] === '*')!;
+  await dialog.locator('.try-option', { hasText: wrong[0] }).first().click();
+  await expect(dialog.locator('.try-verdict')).toContainText('try again');
+  await expect(next).toBeDisabled();
+  await dialog.locator('.try-option', { hasText: right[0] }).first().click();
+  await expect(dialog.locator('.try-verdict')).toContainText('Right, this time');
+  await next.click();
+  for (let i = 1; i < QUIZ.questions.length; i++) {
+    const answer = QUIZ.questions[i]!.options.find(o => o[1] === '*')!;
+    await dialog.locator('.try-option', { hasText: answer[0] }).first().click();
+    await next.click();
+  }
+  // Results: the first try is what counts.
+  await expect(dialog.locator('.try-score strong')).toHaveText(`${QUIZ.questions.length - 1} of ${QUIZ.questions.length}`);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // Next time: the choices from last time, with "don't ask again".
+  await page.click('#tryQuiz');
+  await expect(dialog).toContainText('Use your choices from last time?');
+  await expect(dialog.locator('.try-summary')).toContainText('Keep trying until it is right');
+  await dialog.locator('#trySkipAsk').check();
+  await dialog.getByRole('button', { name: 'Use them' }).click();
+  await expect(dialog.locator('.try-question')).toHaveCount(1);
+  await dialog.getByRole('button', { name: 'Close the try' }).click();
+  // And after that, it starts straight away.
+  await page.click('#tryQuiz');
+  await expect(dialog.locator('.try-question')).toHaveCount(1);
+  await expect(dialog).not.toContainText('Use your choices');
+
+  // Code: the student's light or dark, line numbers and indent apply to every block, and are kept.
+  const code = dialog.locator('.try-code').first();
+  if (await code.count()) {
+    const before = await code.locator('pre').first().getAttribute('style');
+    await dialog.getByRole('button', { name: /code theme/ }).first().click();
+    expect(await code.locator('pre').first().getAttribute('style')).not.toBe(before);
+    await dialog.getByRole('combobox', { name: 'Indent' }).first().selectOption('2');
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('qtiq:try-code')!).indent)).toBe(2);
+    await dialog.getByRole('button', { name: 'Default' }).first().click();
+  }
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => localStorage.removeItem('qtiq:try'));
+  await page.close();
+});
+
+test('the tour runs on first open with ?tour, from Help any time, and once skipped stays away', async () => {
+  const page = await context.newPage();
+  await page.goto(`chrome-extension://${extId}/options.html`);
+  await page.evaluate(() => localStorage.removeItem('qtiq:toured'));
+  await page.goto(`chrome-extension://${extId}/options.html?tour`);
+  const card = page.locator('.tour-card');
+  await expect(card).toContainText('Welcome to QTIQuiz Creator');
+  await card.getByRole('button', { name: 'Next' }).click();
+  await expect(card).toContainText('1. Describe the quiz');
+  await expect(page.locator('.tour-spot')).toBeVisible();
+  await card.getByRole('button', { name: 'Skip the tour' }).click();
+  await expect(card).toHaveCount(0);
+  await page.goto(`chrome-extension://${extId}/options.html?tour`);
+  await expect(page.locator('body[data-ready="true"]')).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await page.click('.view-tab[data-view="help"]');
+  await page.click('#startTour');
+  await expect(card).toContainText('Welcome');
+  await page.keyboard.press('Escape');
+  await expect(card).toHaveCount(0);
+
+  // Support: why it exists, and the tip codes, shipped with the extension.
+  await page.click('.view-tab[data-view="support"]');
+  await expect(page.locator('#view-support')).toContainText('Why this exists');
+  for (const img of await page.locator('#view-support img').all()) {
+    expect(await img.evaluate(i => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  }
+  await page.close();
+});
 
 test('the preview can be edited: questions, answers, the correct one, title; and undone', async () => {
   const page = await openApp();

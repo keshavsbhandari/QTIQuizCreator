@@ -19,6 +19,7 @@
         <button type="button" class="view-tab" data-view="quiz" aria-current="page">Quiz</button>
         <button type="button" class="view-tab" data-view="snippet"><span class="wide-only">Code snippet</span><span class="narrow-only">Snippet</span></button>
         <button type="button" class="view-tab" data-view="help">Help</button>
+        <button type="button" class="view-tab" data-view="support" aria-label="Support"><span class="wide-only">Support</span><span class="narrow-only" aria-hidden="true">♥</span></button>
       </nav>
       <div class="top-actions">
         <button type="button" id="themeToggle" class="icon-button" aria-label="Switch to dark theme" title="Switch to dark theme">
@@ -45,7 +46,7 @@
         <div id="buildBody" class="panel-body steps">
           <section class="card part-write" aria-labelledby="h-prompt">
             <h2 id="h-prompt"><span class="no">1</span> Write the prompt</h2>
-            <p class="say">Pick what you want, then open ChatGPT or Claude with the prompt already written.</p>
+            <p class="say">Describe the quiz, then add the prompt to ChatGPT, Claude or Gemini.</p>
             <div class="presets">
               <label for="preset" class="sr-only">Saved settings</label>
               <select id="preset" aria-label="Saved settings"></select>
@@ -58,6 +59,13 @@
               <button type="button" id="presetCancel" class="small quiet">Cancel</button>
             </div>
 
+            <div class="write-mode" role="group" aria-label="How to edit the settings">
+              <button type="button" class="small" data-mode="doc" aria-pressed="true">Document</button>
+              <button type="button" class="small" data-mode="form" aria-pressed="false">Form</button>
+            </div>
+            <div id="docView" class="config-doc"></div>
+
+            <div id="formView" hidden>
             <div class="field">
               <label for="title">Quiz title</label>
               <input id="title" type="text" placeholder="Unit 6: Recursion" />
@@ -144,17 +152,23 @@
                 <textarea id="extra" rows="4" placeholder="Anything else, e.g. &quot;Use examples about file systems&quot; or &quot;Avoid questions on chapter 3.2&quot;"></textarea>
               </div>
             </details>
+            </div>
 
             <details class="more">
-              <summary>See the prompt</summary>
+              <summary>See and edit the prompt</summary>
             <div class="prompt-box">
-              <pre id="promptText" class="prompt-text" tabindex="0"></pre>
+              <pre id="promptText" class="prompt-text" contenteditable="plaintext-only" spellcheck="false" role="textbox" aria-multiline="true" aria-label="The prompt"></pre>
+            </div>
+            <div id="promptEdited" class="prompt-edited" hidden>
+              <span>You edited the prompt, so changes above no longer change it.</span>
+              <button type="button" id="promptReset" class="small">Use the generated prompt</button>
             </div>
             </details>
-            <button type="button" id="sendToChat" class="main" hidden>Put the prompt in this chat</button>
-            <div class="row buttons">
+            <button type="button" id="sendToChat" class="main" hidden>Add to the chat</button>
+            <div id="openChats" class="row buttons">
               <button type="button" id="openChatGPT" class="main" data-site="chatgpt">Open in ChatGPT</button>
               <button type="button" id="openClaude" class="main" data-site="claude">Open in Claude</button>
+              <button type="button" id="openGemini" class="main" data-site="gemini">Open in Gemini</button>
             </div>
             <button type="button" id="copyPrompt">Copy prompt</button>
             <button type="button" id="goQuiz" class="narrow-only">Got the reply? Go to Quiz</button>
@@ -261,11 +275,25 @@
             <div class="quiz-head-actions">
               <button type="button" id="undoEdit" class="small quiet" hidden>Undo edit</button>
               <button type="button" id="editDetails" class="small">Edit</button>
+              <button type="button" id="tryQuiz" class="small">Try it</button>
               <button type="button" id="previewDownload" class="small main">Download .zip</button>
             </div>
           </div>
           <div id="orphans" class="orphans" hidden></div>
           <ol id="questions" class="questions"></ol>
+          <div id="redoBar" class="redo-bar" hidden>
+            <div class="redo-top">
+              <strong id="redoCount"></strong>
+              <button type="button" id="redoClear" class="small quiet">Clear</button>
+            </div>
+            <label class="sr-only" for="redoNote">What should change</label>
+            <input id="redoNote" type="text" placeholder="What should change? (optional) e.g. too easy, clearer wording" />
+            <div class="redo-actions">
+              <button type="button" id="redoSend" class="small main">Ask the chat to redo them</button>
+              <button type="button" id="redoCopy" class="small">Copy the request</button>
+            </div>
+            <p id="redoHint" class="fine"></p>
+          </div>
           <p id="previewEmpty" class="empty">Paste a quiz in step 2 to see it here.</p>
           <input id="imageFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden />
           </div>
@@ -313,11 +341,11 @@
       <section id="view-help" class="view" hidden>
         <div class="help card">
           <h2>How it works</h2>
-          <p>QTIQuiz Creator opens in Chrome's side panel, next to ChatGPT, Claude or Canvas, and stays open as you switch tabs. Click its toolbar icon or press <kbd id="shortcut">⌥⇧Q</kbd>. <button type="button" id="changeShortcut" class="small">Change shortcut</button></p>
+          <p>QTIQuiz Creator opens in Chrome's side panel, next to ChatGPT, Claude, Gemini or Canvas, and stays open as you switch tabs. Click its toolbar icon or press <kbd id="shortcut">⌥⇧Q</kbd> on one of those chats. <button type="button" id="changeShortcut" class="small">Change shortcut</button> <button type="button" id="startTour" class="small main">Take the tour</button></p>
           <ol>
-            <li><strong>Write the prompt.</strong> Open ChatGPT or Claude, open this panel beside it, and fill in the quiz details. Click <strong>Put the prompt in this chat</strong>: the prompt goes into the chat's message box. Attach your course material and send. Not on a chat? <strong>Open in ChatGPT</strong> or <strong>Open in Claude</strong> opens one with the prompt written.</li>
-            <li><strong>Get the questions.</strong> When the reply with the quiz arrives, it opens here by itself, ready to download. A quiz in any other reply has a <strong>View questions</strong> button on its code block. Or copy the reply and paste it in step 2. Problems are listed by question so you can fix them or ask the AI again.</li>
-            <li><strong>Check the preview.</strong> Add images to any question and pick how code looks.</li>
+            <li><strong>Write the prompt.</strong> Open ChatGPT, Claude or Gemini, open this panel beside it (the shortcut works on those sites), and describe the quiz: click a colored part of the settings to change it, or load an example. Click <strong>Add to Claude</strong> (or the chat you have open): the prompt goes into the chat's message box. Attach your course material and send. Not on a chat? <strong>Open in ChatGPT</strong>, <strong>Claude</strong> or <strong>Gemini</strong> opens one.</li>
+            <li><strong>Get the questions.</strong> When the reply with the quiz arrives, it opens here by itself, ready to download. In a chat the panel wrote into, each quiz also gets a <strong>View questions</strong> button on its code block. Or copy the reply and paste it in step 2.</li>
+            <li><strong>Check the preview.</strong> Fix small mistakes with <strong>Edit</strong>. To have the AI rewrite some questions, click <strong>Redo</strong> on them and ask the chat: its answer has an <strong>Update questions</strong> button, and only those questions change. Add images, pick how code looks, and <strong>Try it</strong> as a student would.</li>
             <li><strong>Export.</strong> Download the zip and import it in Canvas under Settings → Import Course Content → QTI .zip file.</li>
           </ol>
           <h3>Code</h3>
@@ -328,9 +356,39 @@
           <ul>
             <li>The zip makes a Classic Quiz. Canvas can migrate it to New Quizzes afterwards.</li>
             <li>Only multiple-choice questions with one correct answer are supported. Math is shown as plain text.</li>
-            <li>The extension sends nothing anywhere. The prompt goes to ChatGPT or Claude only when you open it there, as part of the link.</li>
-            <li>On chatgpt.com and claude.ai the extension looks at code blocks in replies, to find quizzes for the <strong>View questions</strong> button. It reads nothing else there and keeps nothing until you click it.</li>
+            <li>The extension sends nothing anywhere. The prompt goes to a chat only when you add it there, or open one with it.</li>
+            <li>On chatgpt.com, claude.ai and gemini.google.com the extension looks at code blocks in replies of chats it wrote into, to find quizzes. It reads nothing else there and keeps nothing until the quiz comes to this panel.</li>
           </ul>
+        </div>
+      </section>
+      <section id="view-support" class="view" hidden>
+        <div class="help card support">
+          <h2>Why this exists</h2>
+          <p>Teaching programming means a lot of quizzes, and the questions worth asking have code in them. AI can now write a good first draft of those questions in seconds. Getting them into Canvas is still slow: each one pasted by hand, code losing its indentation and colors in the editor, the right answer always in the same spot.</p>
+          <p>QTIQuiz Creator closes that gap. It writes the prompt, takes the AI's answer straight from the chat, lets you check, fix and try every question, and builds a Canvas quiz file with the code exactly as it should look. The aim is simple: more time for teaching, less for formatting.</p>
+          <h2>Keep it free</h2>
+          <p>QTIQuiz Creator is free to use at this time, with no ads, no account and no tracking. If it has saved you time, a small tip helps keep it maintained. It is optional, and nothing is locked behind it.</p>
+          <div class="tips">
+            <article class="tip">
+              <img src="/support/venmo-qr.png" alt="Venmo QR code for @Keshav-Bhandari" width="132" height="132" />
+              <div>
+                <span class="tag">Venmo · United States</span>
+                <h3>@Keshav-Bhandari</h3>
+                <p class="fine">Scan the code with your phone, or open Venmo here.</p>
+                <a class="button small" href="https://venmo.com/u/Keshav-Bhandari" target="_blank" rel="noopener noreferrer">Tip on Venmo</a>
+              </div>
+            </article>
+            <article class="tip">
+              <img src="/support/paypal-qr.png" alt="PayPal QR code for Keshav Bhandari" width="132" height="132" />
+              <div>
+                <span class="tag">PayPal · most countries</span>
+                <h3>Keshav Bhandari</h3>
+                <p class="fine">Scan the code with your phone, or open PayPal here.</p>
+                <a class="button small" href="https://www.paypal.com/qrcodes/p2pqrc/F9RCDUQYLBRDQ" target="_blank" rel="noopener noreferrer">Tip on PayPal</a>
+              </div>
+            </article>
+          </div>
+          <p class="fine">These open venmo.com and paypal.com in a new tab. The extension itself sends them nothing, and the codes above are images that ship with it.</p>
         </div>
       </section>
     </main>

@@ -1,4 +1,4 @@
-// Finding quiz JSON in ChatGPT and Claude replies. Used by the content script; kept free of
+// Finding quiz JSON in ChatGPT, Claude and Gemini replies. Used by the content script; kept free of
 // page code so it can be tested on its own.
 
 import { parseQuizJSON } from './quiz';
@@ -11,6 +11,8 @@ export interface ViewQuizMessage {
   site: string;
   /** Sent by itself, not from a click: the panel is already open and Chrome would not open it anyway. */
   auto?: boolean;
+  /** Rewritten questions to swap into the quiz shown, not a whole new quiz. */
+  update?: boolean;
 }
 
 /** From the app to a chat tab: which chat is this? The tab answers with its ChatAnswer. */
@@ -24,6 +26,14 @@ export interface InsertPromptMessage {
   text: string;
 }
 
+/** Which questions a redo request asked the chat to rewrite, by their text, until the answer comes back. */
+export interface PendingRedo {
+  keys: string[];
+  at: number;
+}
+
+export const REDO_KEY = 'qtiq:redo';
+
 export interface ChatAnswer {
   site: string;
   ok?: boolean;
@@ -35,6 +45,8 @@ export interface PanelQuiz {
   site: string;
   /** When it was sent, so the app takes each quiz once. */
   at: number;
+  /** Rewritten questions for the quiz shown (see ViewQuizMessage). */
+  update?: boolean;
 }
 
 export const PANEL_KEY = 'qtiq:panel';
@@ -45,17 +57,29 @@ export const PANEL_KEY = 'qtiq:panel';
  * site marks its replies does not hide the button.
  */
 export const USER_SELECTOR =
-  '[data-user-message-bubble], [data-message-author-role="user"], article[data-turn="user"], [data-testid="user-message"]';
+  '[data-user-message-bubble], [data-message-author-role="user"], article[data-turn="user"], [data-testid="user-message"], user-query';
 
 export const SITE_NAMES: Record<string, string> = {
   'chatgpt.com': 'ChatGPT',
   'chat.openai.com': 'ChatGPT',
   'claude.ai': 'Claude',
+  'gemini.google.com': 'Gemini',
 };
+
+/** Whether a tab's address is one of the chat sites. */
+export function isChatUrl(url: string | undefined): boolean {
+  try {
+    return !!url && new URL(url).protocol === 'https:' && new URL(url).hostname in SITE_NAMES;
+  } catch {
+    return false;
+  }
+}
 
 export interface FoundQuiz {
   title: string;
   questions: number;
+  /** Rewritten questions for a quiz (see buildRedoPrompt), not a quiz of its own. */
+  update: boolean;
 }
 
 /**
@@ -75,7 +99,7 @@ export function quizInText(text: string): FoundQuiz | null {
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     return null;
   }
-  const { title, questions } = data as { title?: unknown; questions?: unknown };
+  const { title, questions, update } = data as { title?: unknown; questions?: unknown; update?: unknown };
   if (!Array.isArray(questions) || questions.length === 0) {
     return null;
   }
@@ -86,5 +110,5 @@ export function quizInText(text: string): FoundQuiz | null {
   if (isExample) {
     return null;
   }
-  return { title: typeof title === 'string' ? title : '', questions: questions.length };
+  return { title: typeof title === 'string' ? title : '', questions: questions.length, update: update === true };
 }

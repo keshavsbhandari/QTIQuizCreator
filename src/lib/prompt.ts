@@ -1,4 +1,6 @@
-// The prompt for ChatGPT or Claude, built from the teacher's choices in step 1.
+// The prompt for ChatGPT, Claude or Gemini, built from the teacher's choices in step 1.
+
+import type { Quiz } from './types';
 
 export type Source = 'files' | 'topic' | 'text';
 export type Difficulty = 'recall' | 'balanced' | 'challenging';
@@ -201,11 +203,12 @@ Rules for the JSON:
   return parts.join('\n\n');
 }
 
-/** Chat sites that accept a prompt in the link. Longer prompts are pasted instead. */
-export const CHAT_SITES = {
+/** The chat sites. ChatGPT and Claude take a prompt in the link; Gemini opens empty, and the prompt is pasted. */
+export const CHAT_SITES: Record<'chatgpt' | 'claude' | 'gemini', { label: string; url?: (prompt: string) => string; home: string }> = {
   chatgpt: { label: 'ChatGPT', url: (prompt: string) => `https://chatgpt.com/?q=${encodeURIComponent(prompt)}`, home: 'https://chatgpt.com/' },
   claude: { label: 'Claude', url: (prompt: string) => `https://claude.ai/new?q=${encodeURIComponent(prompt)}`, home: 'https://claude.ai/new' },
-} as const;
+  gemini: { label: 'Gemini', home: 'https://gemini.google.com/app' },
+};
 
 export type ChatSite = keyof typeof CHAT_SITES;
 
@@ -214,6 +217,51 @@ export const MAX_PROMPT_URL = 8000;
 
 export function chatLink(site: ChatSite, prompt: string): { url: string; prefilled: boolean } {
   const target = CHAT_SITES[site];
-  const url = target.url(prompt);
-  return url.length <= MAX_PROMPT_URL ? { url, prefilled: true } : { url: target.home, prefilled: false };
+  const url = target.url?.(prompt);
+  return url && url.length <= MAX_PROMPT_URL ? { url, prefilled: true } : { url: target.home, prefilled: false };
+}
+
+/**
+ * Asks the chat to rewrite some questions of a quiz. The reply holds only the new questions, in the
+ * same order, marked "update": true so the app swaps them in instead of replacing the whole quiz.
+ */
+export function buildRedoPrompt(quiz: Quiz, indexes: number[], note: string, codeLanguage = 'python'): string {
+  const chosen = [...new Set(indexes)].sort((a, b) => a - b).filter(i => quiz.questions[i]);
+  const numbers = chosen.map(i => i + 1);
+  const list = numbers.length === 1 ? `question ${numbers[0]}` : `questions ${numbers.slice(0, -1).join(', ')} and ${numbers.at(-1)}`;
+  const current = JSON.stringify(
+    { questions: chosen.map(i => ({ number: i + 1, question: quiz.questions[i]!.question, options: quiz.questions[i]!.options })) },
+    null, 2);
+  const others = quiz.questions.filter((_, i) => !chosen.includes(i)).map(q => `- ${q.question.split('\n')[0]!.slice(0, 140)}`);
+  const parts = [`Please rewrite ${list} of the quiz "${quiz.title}". Keep the same topic, level and number of options, with exactly one correct answer each.`];
+  if (note.trim()) {
+    parts.push(`What to change: ${note.trim()}`);
+  } else {
+    parts.push('Write a better question on the same idea: clearer wording, plausible wrong options, and feedback that teaches.');
+  }
+  parts.push(`The ${chosen.length === 1 ? 'question' : 'questions'} to rewrite:\n\`\`\`json\n${current}\n\`\`\``);
+  if (others.length) {
+    parts.push(`Do not repeat these other questions of the quiz:\n${others.join('\n')}`);
+  }
+  parts.push(`Reply with only the JSON inside one \`\`\`json code block in the chat itself, not in a canvas or artifact, holding only the ${chosen.length === 1 ? 'new question' : `${chosen.length} new questions, in the same order`}, in exactly this format:
+{
+  "update": true,
+  "title": ${JSON.stringify(quiz.title)},
+  "questions": [
+    {
+      "number": ${numbers[0]},
+      "question": "Question text",
+      "options": [
+        ["Option text", "*", "Why it is right"],
+        ["Option text", "", "Why it is wrong"]
+      ]
+    }
+  ]
+}
+
+Rules for the JSON:
+1. Each option is [text, marker, feedback]. The correct option's marker is "*"; the others are "".
+2. Put code in a fenced block with its language, e.g. \`\`\`${codeLanguage || 'python'} ... \`\`\`, and short code in \`backticks\`. Write \\n for line breaks inside JSON strings.
+3. "number" is the number of the question it replaces.`);
+  return parts.join('\n\n');
 }

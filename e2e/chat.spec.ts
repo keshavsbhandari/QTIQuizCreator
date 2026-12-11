@@ -77,10 +77,24 @@ test.beforeAll(async () => {
   [worker] = context.serviceWorkers() as [Worker];
   worker ??= await context.waitForEvent('serviceworker');
   extId = worker.url().split('/')[2]!;
+  // Most tests fill in the form; the document has its own test.
+  await context.addInitScript(() => {
+    if (location.protocol === 'chrome-extension:' && !localStorage.getItem('qtiq:write-view')) {
+      localStorage.setItem('qtiq:write-view', 'form');
+    }
+  });
+  // The install opens the app in a tab, with its tour; it would take quizzes meant for the tests' pages.
+  const welcome = context.pages().find(p => p.url().includes('options.html'))
+    ?? (await context.waitForEvent('page', { timeout: 5000 }).catch(() => null));
+  if (welcome?.url().includes('options.html') || welcome?.url() === 'about:blank') {
+    await welcome.close();
+  }
   // Never reach the real sites.
   await context.route(/^https:\/\/chatgpt\.com\//, route =>
     route.fulfill({ body: route.request().url().endsWith('/compose') ? composePage() : chatPage('chatgpt'), contentType: 'text/html' }));
   await context.route(/^https:\/\/claude\.ai\//, route => route.fulfill({ body: chatPage('claude'), contentType: 'text/html' }));
+  await context.route(/^https:\/\/gemini\.google\.com\//, route => route.fulfill({ body: composePage(), contentType: 'text/html' }));
+  await context.route(/^https:\/\/example\.com\//, route => route.fulfill({ body: '<!doctype html><title>Elsewhere</title><p>Not a chat</p>', contentType: 'text/html' }));
 });
 
 test.afterAll(async () => {
@@ -116,8 +130,20 @@ async function openApp(width = 400): Promise<Page> {
   return page;
 }
 
+/** Marks a page's conversation as one the app wrote into, as an insert from the panel does. */
+const ours = (page: Page) => page.addInitScript(() => sessionStorage.setItem('qtiq:conversations', JSON.stringify([location.pathname])));
+
+test('ChatGPT: no buttons in a chat the app never wrote into', async () => {
+  const page = await context.newPage();
+  await page.goto('https://chatgpt.com/c/test');
+  await page.waitForTimeout(2200); // The whole quiz has streamed in.
+  await expect(page.locator('qtiq-quiz-buttons button')).toHaveCount(0);
+  await page.close();
+});
+
 test('ChatGPT: the button appears once the quiz has streamed in, only on the quiz', async () => {
   const page = await context.newPage();
+  await ours(page);
   await page.goto('https://chatgpt.com/c/test');
   const buttons = page.locator('qtiq-quiz-buttons button');
 
@@ -154,6 +180,7 @@ test('ChatGPT: the button appears once the quiz has streamed in, only on the qui
 
 test('Claude: the button works there too', async () => {
   const page = await context.newPage();
+  await ours(page);
   await page.goto('https://claude.ai/chat/test');
   const buttons = page.locator('qtiq-quiz-buttons button');
   await expect(buttons).toHaveCount(1);
@@ -165,7 +192,7 @@ test('Claude: the button works there too', async () => {
 test('the toolbar icon and a keyboard shortcut open the app in the side panel', async () => {
   expect(await worker.evaluate(() => chrome.sidePanel.getPanelBehavior())).toEqual({ openPanelOnActionClick: true });
   const command = await worker.evaluate(async () => (await chrome.commands.getAll()).find(c => c.name === 'open-side-panel'));
-  expect(command?.description).toBe('Open QTIQuiz Creator in the side panel');
+  expect(command?.description).toBe('Open QTIQuiz Creator beside ChatGPT, Claude or Gemini');
   expect(command?.shortcut).toMatch(/Q/);
 
   // Help shows the shortcut Chrome actually assigned.
@@ -250,8 +277,8 @@ test('from the panel, the prompt goes into the chat beside it, and the quiz in t
   await chat.locator('#composer').evaluate(el => (el.textContent = 'My notes:'));
   const send = panel.locator('#sendToChat');
   await expect(send).toBeVisible();
-  await expect(send).toHaveText('Put the prompt in this ChatGPT chat');
-  await expect(panel.locator('#openChatGPT')).not.toHaveClass(/main/);
+  await expect(send).toHaveText('Add to ChatGPT');
+  await expect(panel.locator('#openChats')).toBeHidden(); // One button, for the chat that is open.
 
   await send.click();
   await expect(panel.locator('#toast')).toContainText('The prompt is in ChatGPT');
@@ -280,11 +307,97 @@ test('from the panel, the prompt goes into the chat beside it, and the quiz in t
   await expect(panel.locator('#questions > li')).toHaveCount(2);
   await expect(panel.locator('#toast')).toContainText('“Recursion” from ChatGPT');
 
-  // Away from the chat, the button goes.
+  // In this chat, the quiz now has its button.
+  await expect(chat.locator('qtiq-quiz-buttons button')).toHaveText('View questions (2)');
+
+  // Away from the chat, the button goes, and the buttons to open each chat come back.
   await panel.bringToFront();
   await expect(send).toBeHidden();
+  await expect(panel.locator('#openChats')).toHaveJSProperty('hidden', false);
   await chat.close();
   await panel.close();
+});
+
+test('Gemini: the panel adds the prompt there too', async () => {
+  await worker.evaluate(() => chrome.storage.local.remove('qtiq:draft'));
+  const panel = await openApp();
+  const chat = await context.newPage();
+  await chat.goto('https://gemini.google.com/app');
+  await expect(panel.locator('#sendToChat')).toHaveText('Add to Gemini');
+  await panel.locator('#sendToChat').click();
+  await expect(panel.locator('#toast')).toContainText('The prompt is in Gemini');
+  expect(await chat.locator('#composer').innerText()).toContain('multiple-choice quiz');
+  await chat.close();
+  await panel.close();
+});
+
+test('redo: picked questions go to the chat, and only they change when the answer comes back', async () => {
+  await worker.evaluate(() => chrome.storage.local.remove('qtiq:draft'));
+  await sendFromChat(QUIZ_JSON, 'ChatGPT', Date.now());
+  const panel = await openApp();
+  await expect(panel.locator('#questions > li')).toHaveCount(2);
+  const chat = await context.newPage();
+  await chat.goto('https://chatgpt.com/c/compose');
+
+  // Pick question 2; the bar says what will happen and sends the request into the chat's message box.
+  await panel.getByRole('button', { name: 'Redo question 2 with the AI' }).click();
+  await expect(panel.locator('#redoCount')).toHaveText('Redo question 2');
+  await panel.fill('#redoNote', 'make it harder');
+  await panel.locator('#redoSend').click();
+  await expect(panel.locator('#toast')).toContainText('The request is in ChatGPT');
+  const typed = await chat.locator('#composer').innerText();
+  expect(typed).toContain('rewrite question 2');
+  expect(typed).toContain('make it harder');
+  expect(typed).toContain('"update": true');
+  await expect(panel.locator('#questions > li').nth(1)).toContainText('Waiting for the chat');
+
+  // The answer: one rewritten question. Its button says Update, and the panel swaps it in by itself.
+  const update = JSON.stringify({ update: true, title: 'Recursion', questions: [
+    { number: 2, question: 'Which part of a recursive function ends the recursion?', options: [['The base case', '*', 'It returns without calling again.'], ['The recursive call', '', 'That keeps it going.'], ['The parameters', '', 'They only carry values.']] },
+  ] }, null, 2);
+  await chat.evaluate(full => {
+    const pre = document.createElement('pre');
+    const code = document.createElement('code');
+    code.textContent = full;
+    pre.append(code);
+    const reply = document.createElement('div');
+    reply.setAttribute('data-chatgpt-assistant-response', '');
+    reply.append(pre);
+    document.getElementById('thread')!.append(reply);
+  }, update);
+  await expect(chat.locator('qtiq-quiz-buttons button')).toHaveText('Update questions (1)');
+  await expect(panel.locator('#questions > li').nth(1)).toContainText('Which part of a recursive function ends the recursion?', { timeout: 8000 });
+  await expect(panel.locator('#questions > li').first()).toContainText('What does this return?');
+  await expect(panel.locator('#toast')).toContainText('Updated question 2 from ChatGPT');
+  await expect(panel.locator('#questions > li')).toHaveCount(2);
+  // Undo edit puts the old one back.
+  await panel.click('#undoEdit');
+  await expect(panel.locator('#questions > li').nth(1)).toContainText('What stops a recursive function?');
+  await chat.close();
+  await panel.close();
+});
+
+test('the toolbar icon opens the panel on a chat, and a popup that says so anywhere else', async () => {
+  const chat = await context.newPage();
+  await chat.goto('https://claude.ai/chat/x');
+  const other = await context.newPage();
+  await other.goto('https://example.com/');
+  // The extension sees the address of chat tabs only; the newest tab it cannot see is example.com.
+  const popups = () => worker.evaluate(async () => {
+    const tabs = await chrome.tabs.query({});
+    const chat = tabs.find(t => t.url?.startsWith('https://claude.ai/'));
+    const other = tabs.filter(t => !t.url).sort((a, b) => b.id! - a.id!)[0];
+    return [await chrome.action.getPopup({ tabId: chat!.id! }), await chrome.action.getPopup({ tabId: other!.id! })];
+  });
+  await expect.poll(popups).toEqual(['', expect.stringMatching(/popup\.html$/)]);
+
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extId}/popup.html`);
+  await expect(popup.locator('main')).toContainText('It works beside ChatGPT, Claude and Gemini');
+  await expect(popup.getByRole('button', { name: 'Gemini' })).toBeVisible();
+  await popup.close();
+  await other.close();
+  await chat.close();
 });
 
 test('the panel and a tab stay in step', async () => {

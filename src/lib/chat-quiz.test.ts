@@ -11,7 +11,8 @@ const quiz = JSON.stringify({
 }, null, 2);
 
 it('finds a quiz and counts its questions', () => {
-  expect(quizInText(quiz)).toEqual({ title: 'Recursion', questions: 2 });
+  expect(quizInText(quiz)).toEqual({ title: 'Recursion', questions: 2, update: false });
+  expect(quizInText(JSON.stringify({ ...JSON.parse(quiz), update: true }))?.update).toBe(true);
 });
 
 it('finds a quiz with a code block header or fences around it', () => {

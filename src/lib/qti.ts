@@ -107,7 +107,8 @@ export function renderQuestionHtml(
   images: ImageRef[] = [],
 ): string {
   const pictures = images
-    .map(img => `<p><img src="${escapeHtml(img.src)}" alt="${escapeHtml(img.alt)}" style="max-width:100%;height:auto;"></p>`)
+    // Centered under the question: Canvas keeps inline text-align, and the image stays inline so it follows it.
+    .map(img => `<p style="text-align:center;"><img src="${escapeHtml(img.src)}" alt="${escapeHtml(img.alt)}" style="max-width:100%;height:auto;"></p>`)
     .join('');
   return formatRichText(question.question, renderCode, defaultLanguage) + pictures;
 }

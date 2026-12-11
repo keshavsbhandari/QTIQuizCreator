@@ -1,0 +1,100 @@
+:root {
+  color-scheme: light;
+  --fg: #1d1d2b;
+  --soft: #5c5c70;
+  --brand: #5a4fd4;
+  --edge: rgb(30 30 60 / 0.12);
+  --bg: linear-gradient(160deg, #f4f2ff, #fdfcff 60%, #eef6ff);
+  --field: rgb(255 255 255 / 0.8);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --fg: #ececf4;
+  --soft: #a6a6bb;
+  --brand: #ada4ff;
+  --edge: rgb(255 255 255 / 0.12);
+  --bg: linear-gradient(160deg, #1c1a2e, #14141c 60%, #101a26);
+  --field: rgb(255 255 255 / 0.06);
+}
+
+body {
+  width: 300px;
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 13.5px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+main {
+  padding: 16px;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+}
+
+p {
+  margin: 10px 0 14px;
+  color: var(--soft);
+}
+
+p b {
+  color: var(--fg);
+}
+
+kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  font: 12px ui-monospace, Menlo, monospace;
+}
+
+.sites {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+button {
+  height: 34px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--field);
+  color: var(--fg);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.more {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 12px;
+}
+
+button.link {
+  height: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--brand);
+  font-weight: 600;
+}
+
+button.link:hover {
+  text-decoration: underline;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}

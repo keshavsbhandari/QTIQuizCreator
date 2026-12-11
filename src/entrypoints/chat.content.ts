@@ -1,10 +1,11 @@
 import { quizInText, SITE_NAMES, USER_SELECTOR, type ChatAnswer, type FoundQuiz, type InsertPromptMessage, type PingMessage, type ViewQuizMessage } from '@/lib/chat-quiz';
 
-// On ChatGPT and Claude: a "View questions" button on each code block in a reply that holds a quiz.
-// It opens the side panel with the questions, ready to export. The side panel can also put its prompt in
-// this page's message box; the quiz in the reply that follows then goes to the panel by itself.
+// On ChatGPT, Claude and Gemini: the side panel puts its prompt in this page's message box, and the
+// quiz in the reply that follows goes to the panel by itself. From then on, in that conversation, each
+// code block holding a quiz gets a "View questions" button ("Update questions" for rewritten ones).
+// Chats the app never wrote into get no buttons.
 export default defineContentScript({
-  matches: ['https://chatgpt.com/*', 'https://chat.openai.com/*', 'https://claude.ai/*'],
+  matches: ['https://chatgpt.com/*', 'https://chat.openai.com/*', 'https://claude.ai/*', 'https://gemini.google.com/*'],
   runAt: 'document_idle',
   main() {
     const site = SITE_NAMES[location.hostname] ?? 'the chat';
@@ -50,7 +51,30 @@ const ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-
 
 // ---- the message box ----
 
-const COMPOSERS = ['#prompt-textarea', 'form div.ProseMirror[contenteditable="true"]', 'div.ProseMirror[contenteditable="true"]', '[contenteditable="true"][role="textbox"]', 'form textarea'];
+const COMPOSERS = [
+  '#prompt-textarea', 'form div.ProseMirror[contenteditable="true"]', 'div.ProseMirror[contenteditable="true"]',
+  'rich-textarea .ql-editor[contenteditable="true"]', '[contenteditable="true"][role="textbox"]', 'form textarea',
+];
+
+/** The conversations of this tab the app wrote into (their paths), kept while the tab is open. */
+const OURS_KEY = 'qtiq:conversations';
+
+function ourConversations(): string[] {
+  try {
+    const list = JSON.parse(sessionStorage.getItem(OURS_KEY) ?? '[]') as unknown;
+    return Array.isArray(list) ? list.filter((p): p is string => typeof p === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function setOurConversations(paths: string[]) {
+  try {
+    sessionStorage.setItem(OURS_KEY, JSON.stringify([...new Set(paths)].slice(-50)));
+  } catch {
+    // Storage may be off; the buttons then last only until the page reloads.
+  }
+}
 
 function findComposer(): HTMLElement | null {
   for (const selector of COMPOSERS) {
@@ -136,12 +160,44 @@ class QuizButtons {
   /** After the panel put a prompt here: the code blocks already on the page, and when to give up waiting. */
   private waiting: { before: Set<HTMLElement>; until: number } | null = null;
   private waitTimer: number | undefined;
+  /** The code blocks on the page when the app last wrote here: older quizzes get no button. */
+  private before: Set<HTMLElement> | null = null;
+  private path = location.pathname;
 
   constructor(private site: string) {}
 
   /** The next quiz to show up in a reply goes to the side panel without a click. */
   awaitReply() {
-    this.waiting = { before: new Set(this.blocks.keys()), until: Date.now() + 30 * 60_000 };
+    this.before = new Set(this.blocks.keys());
+    this.waiting = { before: this.before, until: Date.now() + 30 * 60_000 };
+    this.path = location.pathname;
+    setOurConversations([...ourConversations(), this.path]);
+    this.rescan();
+  }
+
+  /** Whether this block is in a conversation the app wrote into, and not from before it did. */
+  private ours(pre: HTMLElement): boolean {
+    return ourConversations().includes(location.pathname) && !this.before?.has(pre);
+  }
+
+  /** A new chat gets its own address once it starts: it is still the conversation the app wrote into. */
+  private followPath() {
+    if (location.pathname === this.path) {
+      return;
+    }
+    const list = ourConversations();
+    if (this.waiting && list.includes(this.path)) {
+      setOurConversations([...list.filter(p => p !== this.path), location.pathname]);
+    }
+    this.path = location.pathname;
+  }
+
+  /** Looks at every block again, as after a change of what counts as ours. */
+  private rescan() {
+    for (const block of this.blocks.values()) {
+      block.text = '\u0000';
+    }
+    this.scan();
   }
 
   /** Sends the new quiz once its code has stopped changing for a second. */
@@ -171,7 +227,7 @@ class QuizButtons {
   }
 
   private send(block: Block, auto = false, button?: HTMLButtonElement) {
-    const message: ViewQuizMessage = { type: 'qtiq:view-quiz', json: block.text, site: this.site, auto };
+    const message: ViewQuizMessage = { type: 'qtiq:view-quiz', json: block.text, site: this.site, auto, update: !!block.found?.update };
     try {
       chrome.runtime.sendMessage(message).catch(() => button && this.markStale(button));
     } catch {
@@ -207,6 +263,7 @@ class QuizButtons {
 
   private scan() {
     this.lastScan = Date.now();
+    this.followPath();
     const seen = new Set<HTMLElement>();
     for (const pre of document.querySelectorAll<HTMLElement>('pre')) {
       if (pre.closest(USER_SELECTOR) || pre.closest('[contenteditable="true"], form')) {
@@ -225,7 +282,7 @@ class QuizButtons {
       }
       block.text = text;
       block.changed = Date.now();
-      block.found = quizInText(text);
+      block.found = this.ours(pre) ? quizInText(text) : null;
       if (block.found && !block.button) {
         block.button = this.makeButton(block);
       } else if (!block.found && block.button) {
@@ -234,8 +291,11 @@ class QuizButtons {
       }
       if (block.button && block.found) {
         const n = block.found.questions;
-        block.button.lastElementChild!.textContent = `View questions (${n})`;
-        block.button.setAttribute('aria-label', `View the ${n} quiz question${n === 1 ? '' : 's'} in QTIQuiz Creator`);
+        const update = block.found.update;
+        block.button.lastElementChild!.textContent = `${update ? 'Update' : 'View'} questions (${n})`;
+        block.button.setAttribute('aria-label', update
+          ? `Put the ${n} rewritten question${n === 1 ? '' : 's'} into the quiz in QTIQuiz Creator`
+          : `View the ${n} quiz question${n === 1 ? '' : 's'} in QTIQuiz Creator`);
       }
     }
     for (const [pre, block] of this.blocks) {

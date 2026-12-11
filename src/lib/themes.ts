@@ -69,3 +69,25 @@ export const DEFAULT_THEME_ID = 'github-dark-dimmed';
 export function findTheme(id: string): CodeTheme {
   return CODE_THEMES.find(theme => theme.id === id) ?? CODE_THEMES.find(theme => theme.id === DEFAULT_THEME_ID)!;
 }
+
+/** The light theme for a dark one and the other way round, for a student who wants the other kind. */
+const PARTNERS: Record<string, string> = {
+  github: 'github-dark', 'github-dark': 'github', 'github-dark-dimmed': 'github',
+  'atom-one-light': 'atom-one-dark', 'atom-one-dark': 'atom-one-light',
+  vs: 'vs2015', vs2015: 'vs',
+  'stackoverflow-light': 'stackoverflow-dark', 'stackoverflow-dark': 'stackoverflow-light',
+  'a11y-light': 'a11y-dark', 'a11y-dark': 'a11y-light',
+  'tokyo-night-light': 'tokyo-night-dark', 'tokyo-night-dark': 'tokyo-night-light',
+  'rose-pine-dawn': 'rose-pine', 'rose-pine': 'rose-pine-dawn', 'rose-pine-moon': 'rose-pine-dawn',
+  'panda-syntax-light': 'panda-syntax-dark', 'panda-syntax-dark': 'panda-syntax-light',
+  'solarized-light': 'solarized-dark', 'solarized-dark': 'solarized-light',
+};
+
+/** A theme of the kind asked for: this one if it already is, else its partner. */
+export function themeOfKind(id: string, dark: boolean): string {
+  const theme = findTheme(id);
+  if (theme.dark === dark) {
+    return theme.id;
+  }
+  return PARTNERS[theme.id] ?? (dark ? 'github-dark' : 'github');
+}

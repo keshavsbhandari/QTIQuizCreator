@@ -18,6 +18,8 @@ export interface Draft extends PromptFields {
   quizName: string;
   snippetCode: string;
   snippetLanguage: string;
+  /** The prompt as the teacher rewrote it by hand; empty means the one built from the settings. */
+  promptEdit: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -36,6 +38,7 @@ export const DEFAULT_DRAFT: Draft = {
   quizName: '',
   snippetCode: 'def average(numbers):\n    """Return the mean of a list."""\n    if not numbers:\n        return 0\n    return sum(numbers) / len(numbers)\n\nprint(average([3, 4, 5]))  # 4.0',
   snippetLanguage: 'auto',
+  promptEdit: '',
 };
 
 const KEYS = { settings: 'qtiq:settings', draft: 'qtiq:draft', presets: 'qtiq:presets' } as const;
@@ -92,7 +95,7 @@ export function cleanDraft(draft: Draft): Draft {
   }
   const kinds = Array.isArray(clean.kinds) ? clean.kinds.filter(k => (ALLOWED.kinds as readonly string[]).includes(k)) : [];
   clean.kinds = kinds.length ? kinds : [...DEFAULT_DRAFT.kinds];
-  for (const key of ['title', 'description', 'topic', 'focus', 'numQuestions', 'numOptions', 'codeLanguage', 'quizLanguage', 'extra'] as const) {
+  for (const key of ['title', 'description', 'topic', 'focus', 'numQuestions', 'numOptions', 'codeLanguage', 'quizLanguage', 'extra', 'promptEdit'] as const) {
     if (typeof clean[key] !== 'string') {
       clean[key] = DEFAULT_DRAFT[key];
     }

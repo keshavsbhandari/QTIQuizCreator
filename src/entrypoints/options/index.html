@@ -12,28 +12,30 @@
     <header class="top">
       <div class="brand">
         <img src="/icon/48.png" alt="" width="28" height="28" />
-        <span>QTIQuiz Creator</span>
+        <span class="brand-name">QTIQuiz Creator</span>
       </div>
       <nav class="views" aria-label="Sections">
+        <button type="button" class="view-tab narrow-only" data-view="write">Write</button>
         <button type="button" class="view-tab" data-view="quiz" aria-current="page">Quiz</button>
-        <button type="button" class="view-tab" data-view="snippet">Code snippet</button>
+        <button type="button" class="view-tab" data-view="snippet"><span class="wide-only">Code snippet</span><span class="narrow-only">Snippet</span></button>
         <button type="button" class="view-tab" data-view="help">Help</button>
       </nav>
-      <label class="page-theme">
-        <span class="sr-only">Page appearance</span>
-        <select id="pageTheme">
-          <option value="auto">Auto</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
-        </select>
-      </label>
+      <div class="top-actions">
+        <button type="button" id="themeToggle" class="icon-button" aria-label="Switch to dark theme" title="Switch to dark theme">
+          <svg class="icon-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M15.5 12.6A6.5 6.5 0 0 1 7.4 4.5a6.5 6.5 0 1 0 8.1 8.1Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+          <svg class="icon-sun" viewBox="0 0 20 20" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10" cy="10" r="3.4"/><path d="M10 2.5v1.8M10 15.7v1.8M2.5 10h1.8M15.7 10h1.8M4.7 4.7l1.3 1.3M14 14l1.3 1.3M4.7 15.3 6 14M14 6l1.3-1.3"/></g></svg>
+        </button>
+        <button type="button" id="openTab" class="icon-button narrow-only" aria-label="Open in a full tab" title="Open in a full tab">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M11 3.5h5.5V9M16.5 3.5 9.5 10.5"/><path d="M14 12v3.2a1.3 1.3 0 0 1-1.3 1.3H4.8a1.3 1.3 0 0 1-1.3-1.3V7.3A1.3 1.3 0 0 1 4.8 6H8"/></g></svg>
+        </button>
+      </div>
     </header>
 
     <main>
       <!-- Quiz: prompt → paste → code style → export, with a live preview -->
       <section id="view-quiz" class="view">
         <div class="steps">
-          <section class="card" aria-labelledby="h-prompt">
+          <section class="card part-write" aria-labelledby="h-prompt">
             <h2 id="h-prompt"><span class="no">1</span> Write the prompt</h2>
             <p class="say">Pick what you want, then open ChatGPT or Claude with the prompt already written.</p>
             <div class="presets">
@@ -141,22 +143,24 @@
               <pre id="promptText" class="prompt-text" tabindex="0"></pre>
             </div>
             </details>
+            <button type="button" id="sendToChat" class="main" hidden>Put the prompt in this chat</button>
             <div class="row buttons">
               <button type="button" id="openChatGPT" class="main" data-site="chatgpt">Open in ChatGPT</button>
               <button type="button" id="openClaude" class="main" data-site="claude">Open in Claude</button>
             </div>
             <button type="button" id="copyPrompt">Copy prompt</button>
+            <button type="button" id="goQuiz" class="narrow-only">Got the reply? Go to Quiz</button>
             <p class="fine" id="chatHint">The prompt is also copied, in case the site opens with an empty message box. When the AI answers, use the Copy button on its code block and paste the reply into step 2.</p>
           </section>
 
-          <section class="card" aria-labelledby="h-paste">
+          <section class="card part-paste" aria-labelledby="h-paste">
             <h2 id="h-paste"><span class="no">2</span> Paste the quiz</h2>
             <p class="say">Paste the JSON the AI gave you. Extra text or <code>```json</code> fences around it are fine.</p>
             <textarea id="json" class="code-input" rows="12" spellcheck="false" placeholder='{ "title": "...", "questions": [ ... ] }'></textarea>
             <div id="status" class="status" role="status" aria-live="polite"></div>
           </section>
 
-          <section class="card" aria-labelledby="h-code">
+          <section class="card part-code" aria-labelledby="h-code">
             <h2 id="h-code">Code style</h2>
             <p class="say">How code looks in the quiz. Canvas keeps these colors because they are written into the quiz itself.</p>
             <div class="row">
@@ -190,7 +194,7 @@
             <div id="themeSample" class="sample"></div>
           </section>
 
-          <section class="card" aria-labelledby="h-export">
+          <section class="card part-export" aria-labelledby="h-export">
             <h2 id="h-export"><span class="no">3</span> Export for Canvas</h2>
             <div class="field">
               <label for="quizName">File name</label>
@@ -226,7 +230,7 @@
           </section>
         </div>
 
-        <aside class="preview" aria-labelledby="h-preview">
+        <aside class="preview part-preview" aria-labelledby="h-preview">
           <div class="preview-head">
             <h2 id="h-preview">Preview</h2>
             <span id="previewCount" class="fine"></span>
@@ -280,9 +284,10 @@
       <section id="view-help" class="view" hidden>
         <div class="help card">
           <h2>How it works</h2>
+          <p>QTIQuiz Creator opens in Chrome's side panel, next to ChatGPT, Claude or Canvas, and stays open as you switch tabs. Click its toolbar icon or press <kbd id="shortcut">⌘⇧Q</kbd>. <button type="button" id="changeShortcut" class="small">Change shortcut</button></p>
           <ol>
-            <li><strong>Write the prompt.</strong> Fill in the quiz details and click <strong>Open in ChatGPT</strong> or <strong>Open in Claude</strong>. The chat opens with the prompt written; attach your course material there. (ChatGPT sends the prompt right away, so it will ask you for the material first.)</li>
-            <li><strong>View the questions.</strong> When the reply arrives, click <strong>View questions</strong> on its code block. The side panel shows the quiz, ready to download. Or copy the reply and paste it in step 2. Problems are listed by question so you can fix them or ask the AI again.</li>
+            <li><strong>Write the prompt.</strong> Open ChatGPT or Claude, open this panel beside it, and fill in the quiz details. Click <strong>Put the prompt in this chat</strong>: the prompt goes into the chat's message box. Attach your course material and send. Not on a chat? <strong>Open in ChatGPT</strong> or <strong>Open in Claude</strong> opens one with the prompt written.</li>
+            <li><strong>Get the questions.</strong> When the reply with the quiz arrives, it opens here by itself, ready to download. A quiz in any other reply has a <strong>View questions</strong> button on its code block. Or copy the reply and paste it in step 2. Problems are listed by question so you can fix them or ask the AI again.</li>
             <li><strong>Check the preview.</strong> Add images to any question and pick how code looks.</li>
             <li><strong>Export.</strong> Download the zip and import it in Canvas under Settings → Import Course Content → QTI .zip file.</li>
           </ol>

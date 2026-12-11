@@ -265,11 +265,23 @@ test('code snippet tab copies Canvas HTML', async () => {
   await page.close();
 });
 
-test('page appearance can be forced dark', async () => {
+test('page is light by default and the theme button switches to dark', async () => {
   const page = await openApp();
-  await page.selectOption('#pageTheme', 'dark');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(23, 23, 26)');
-  await page.selectOption('#pageTheme', 'auto');
+  const html = page.locator('html');
+  const pageColor = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  await expect(html).toHaveAttribute('data-theme', 'light');
+  expect(await pageColor()).toBe('rgb(238, 240, 247)');
+  await expect(page.locator('#themeToggle')).toHaveAttribute('aria-label', 'Switch to dark theme');
+
+  await page.click('#themeToggle');
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  expect(await pageColor()).toBe('rgb(13, 13, 19)');
+  await expect(page.locator('#themeToggle')).toHaveAttribute('aria-label', 'Switch to light theme');
+
+  // Kept after a reload, then back to light.
+  await page.reload();
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  await page.click('#themeToggle');
+  await expect(html).toHaveAttribute('data-theme', 'light');
   await page.close();
 });

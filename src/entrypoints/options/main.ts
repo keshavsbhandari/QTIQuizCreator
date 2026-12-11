@@ -4,16 +4,23 @@ import { LANGUAGES } from '@/lib/highlight';
 import { addImage, listImages, removeImage, updateImage } from '@/lib/images';
 import { buildPrompt, chatLink, CHAT_SITES, CODE_KINDS, PRESET_FIELDS, QUIZ_LANGUAGES, splitDifficulty, type ChatSite, type PromptFields, type QuestionKind } from '@/lib/prompt';
 import { unattachedImages } from '@/lib/qti';
-import { $, applyPageTheme, downloadQuizZip, el, exportSummary, fillSelect, PAGE_THEME_KEY, questionCard, renderStatusBox, setupCodeThemeSelect, toast } from '@/lib/ui';
-import { INCOMING_KEY, type IncomingQuiz } from '@/lib/chat-quiz';
-import { loadDraft, loadPresets, loadSettings, onSettingsChanged, saveDraft, savePresets, saveSettings, type Draft, type Preset, type Settings } from '@/lib/storage';
+import { $, applyPageTheme, downloadQuizZip, el, exportSummary, fillSelect, PAGE_THEME_KEY, pageTheme, questionCard, renderStatusBox, setupCodeThemeSelect, toast } from '@/lib/ui';
+import { PANEL_KEY, type ChatAnswer, type InsertPromptMessage, type PanelQuiz, type PingMessage } from '@/lib/chat-quiz';
+import { loadDraft, loadPresets, loadSettings, onDraftChanged, onSettingsChanged, saveDraft, savePresets, saveSettings, type Draft, type Preset, type Settings } from '@/lib/storage';
 import { questionKey, validateQuiz } from '@/lib/quiz';
 import type { Quiz, QuizImage, RenderCode } from '@/lib/types';
 
-// ---- page appearance (Auto / Light / Dark) ----
+// ---- page appearance: light by default, or dark ----
 
-const pageTheme = localStorage.getItem(PAGE_THEME_KEY) ?? 'auto';
-applyPageTheme(pageTheme);
+applyPageTheme();
+
+function renderThemeToggle() {
+  const next = pageTheme() === 'dark' ? 'light' : 'dark';
+  const label = `Switch to ${next} theme`;
+  const button = $('themeToggle');
+  button.setAttribute('aria-label', label);
+  button.title = label;
+}
 
 // ---- state ----
 
@@ -77,7 +84,18 @@ function forgetImageUrl(id: string) {
 
 // ---- views ----
 
+/**
+ * In a narrow window (the side panel), the Quiz view is split in two: Write holds step 1, Quiz the rest.
+ * A wide window shows it all under Quiz.
+ */
+const narrow = window.matchMedia('(max-width: 700px)');
+let currentView = 'quiz';
+
 function showView(view: string) {
+  if (view === 'write' && !narrow.matches) {
+    view = 'quiz';
+  }
+  currentView = view;
   for (const tab of document.querySelectorAll<HTMLButtonElement>('.view-tab')) {
     if (tab.dataset.view === view) {
       tab.setAttribute('aria-current', 'page');
@@ -85,9 +103,11 @@ function showView(view: string) {
       tab.removeAttribute('aria-current');
     }
   }
-  for (const section of document.querySelectorAll<HTMLElement>('main > .view')) {
-    section.hidden = section.id !== `view-${view}`;
+  const section = view === 'write' ? 'quiz' : view;
+  for (const element of document.querySelectorAll<HTMLElement>('main > .view')) {
+    element.hidden = element.id !== `view-${section}`;
   }
+  document.body.dataset.part = view === 'write' ? 'write' : 'quiz';
   if (view === 'snippet') {
     renderSnippet();
   }
@@ -102,9 +122,7 @@ function renderPrompt() {
   const n = Math.min(100, Math.max(1, Number.parseInt(draft.numQuestions, 10) || 10));
   const [recall, conceptual, challenging] = splitDifficulty(n, draft.difficulty);
   $('difficultySplit').textContent = `${recall} recall · ${conceptual} conceptual · ${challenging} challenging`;
-  $('chatHint').textContent = draft.source === 'topic'
-    ? 'The AI writes the quiz straight away. The prompt is also copied, in case the site opens with an empty message box. Copy the reply with the Copy button on its code block and paste it into step 2.'
-    : `Attach${draft.source === 'text' ? ' or paste' : ''} your material in the chat. The prompt is also copied, in case the site opens with an empty message box. Copy the reply with the Copy button on its code block and paste it into step 2.`;
+  renderChatHint();
 }
 
 /** Puts the draft's step 1 values into the form. */
@@ -182,6 +200,62 @@ async function openChat(site: ChatSite) {
     toast('ChatGPT sends the prompt right away. Attach your material when it asks.');
   } else {
     toast(`Attach your material in ${name} and send.`);
+  }
+}
+
+// ---- the chat in this window ----
+
+/** The ChatGPT or Claude tab in front, next to the side panel, if there is one. */
+let chatTab: { id: number; site: string } | null = null;
+
+async function findChatTab() {
+  let found: typeof chatTab = null;
+  try {
+    // The active tab of this window; its content script answers only on ChatGPT and Claude.
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab?.id !== undefined) {
+      const answer = (await chrome.tabs.sendMessage(tab.id, { type: 'qtiq:ping' } satisfies PingMessage)) as ChatAnswer | undefined;
+      found = answer?.site ? { id: tab.id, site: answer.site } : null;
+    }
+  } catch {
+    // Not a chat, or a chat page opened before the extension was last loaded.
+  }
+  chatTab = found;
+  const button = $('sendToChat');
+  button.hidden = !chatTab;
+  button.textContent = chatTab ? `Put the prompt in this ${chatTab.site} chat` : '';
+  for (const id of ['openChatGPT', 'openClaude']) {
+    $(id).classList.toggle('main', !chatTab);
+  }
+  renderChatHint();
+}
+
+function renderChatHint() {
+  const material = draft.source === 'topic' ? '' : `Attach${draft.source === 'text' ? ' or paste' : ''} your material, then send. `;
+  $('chatHint').textContent = chatTab
+    ? `The prompt goes into the message box of the ${chatTab.site} tab; nothing is sent until you send it. ${material}When the quiz arrives, it opens here.`
+    : `${material || 'The AI writes the quiz straight away. '}The prompt is also copied, in case the site opens with an empty message box. When the reply arrives, click View questions on its code block, or paste it into step 2.`;
+}
+
+async function sendToChat() {
+  const target = chatTab;
+  if (!target) {
+    return;
+  }
+  const text = buildPrompt(draft);
+  let answer: ChatAnswer | undefined;
+  try {
+    answer = (await chrome.tabs.sendMessage(target.id, { type: 'qtiq:insert-prompt', text } satisfies InsertPromptMessage)) as ChatAnswer;
+  } catch {
+    answer = undefined;
+  }
+  if (answer?.ok) {
+    toast(`The prompt is in ${target.site}. ${draft.source === 'topic' ? 'Send it' : 'Attach your material and send'}; the quiz will open here.`);
+    showView('quiz');
+    window.scrollTo(0, 0);
+  } else {
+    const copied = await copyText(text);
+    toast(copied ? `Could not reach the ${target.site} message box. The prompt is copied: paste it there.` : `Could not reach the ${target.site} message box. Copy the prompt from “See the prompt”.`);
   }
 }
 
@@ -369,15 +443,18 @@ async function copySnippet(asSource: boolean) {
   }
 }
 
-// ---- quizzes from the side panel, and settings it changed ----
+// ---- quizzes sent from a chat, and changes made in another window ----
 
-/** "Open in editor" in the side panel hands its quiz over here. */
-function takeIncoming(incoming: IncomingQuiz | undefined) {
-  if (!incoming || typeof incoming.json !== 'string') {
+let lastChatQuiz = 0;
+
+/** "View questions" on a ChatGPT or Claude reply sends its quiz here. */
+function takeChatQuiz(sent: PanelQuiz | undefined) {
+  if (!sent || typeof sent.json !== 'string' || sent.at <= lastChatQuiz) {
     return;
   }
-  void chrome.storage.local.remove(INCOMING_KEY);
-  draft.json = incoming.json;
+  lastChatQuiz = sent.at;
+  void chrome.storage.session.remove(PANEL_KEY);
+  draft.json = sent.json;
   draft.quizName = '';
   $<HTMLTextAreaElement>('json').value = draft.json;
   $<HTMLInputElement>('quizName').value = '';
@@ -385,8 +462,27 @@ function takeIncoming(incoming: IncomingQuiz | undefined) {
   flushDraft();
   revalidate();
   showView('quiz');
-  $('h-paste').scrollIntoView({ block: 'start' });
-  toast('Quiz loaded from the side panel.');
+  (narrow.matches ? $('h-preview') : $('h-paste')).scrollIntoView({ block: 'start' });
+  const title = quiz?.title ? `“${quiz.title}”` : 'The quiz';
+  toast(`${title} from ${sent.site || 'the chat'} is ready to check and export.`);
+}
+
+/** The app can be open in the side panel and in a tab at once; the one not in use follows the other. */
+function followDraft(next: Draft) {
+  if (document.hasFocus() || JSON.stringify(next) === JSON.stringify(draft)) {
+    return;
+  }
+  draft = next;
+  fillPromptForm();
+  $<HTMLTextAreaElement>('json').value = draft.json;
+  $<HTMLInputElement>('quizName').value = draft.quizName;
+  $<HTMLTextAreaElement>('snippetCode').value = draft.snippetCode;
+  $<HTMLSelectElement>('snippetLanguage').value = draft.snippetLanguage;
+  renderPrompt();
+  revalidate();
+  if (currentView === 'snippet') {
+    renderSnippet();
+  }
 }
 
 function followSettings(next: Settings) {
@@ -430,11 +526,32 @@ async function init() {
   for (const tab of document.querySelectorAll<HTMLButtonElement>('.view-tab')) {
     tab.addEventListener('click', () => showView(tab.dataset.view ?? 'quiz'));
   }
-  const pageThemeSelect = $<HTMLSelectElement>('pageTheme');
-  pageThemeSelect.value = pageTheme;
-  pageThemeSelect.addEventListener('change', () => {
-    localStorage.setItem(PAGE_THEME_KEY, pageThemeSelect.value);
-    applyPageTheme(pageThemeSelect.value);
+  renderThemeToggle();
+  $('themeToggle').addEventListener('click', () => {
+    localStorage.setItem(PAGE_THEME_KEY, pageTheme() === 'dark' ? 'light' : 'dark');
+    applyPageTheme();
+    renderThemeToggle();
+  });
+  // The side panel and a tab share localStorage; a theme picked in one applies to the other.
+  window.addEventListener('storage', e => {
+    if (e.key === PAGE_THEME_KEY) {
+      applyPageTheme();
+      renderThemeToggle();
+    }
+  });
+  $('openTab').addEventListener('click', () => {
+    flushDraft();
+    void chrome.tabs.create({ url: chrome.runtime.getURL('options.html') });
+  });
+  $('goQuiz').addEventListener('click', () => {
+    showView('quiz');
+    window.scrollTo(0, 0);
+  });
+  narrow.addEventListener('change', () => showView(currentView));
+  $('changeShortcut').addEventListener('click', () => void chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }));
+  void chrome.commands?.getAll().then(commands => {
+    const shortcut = commands.find(c => c.name === 'open-side-panel')?.shortcut;
+    $('shortcut').textContent = shortcut || 'no shortcut set';
   });
 
   // step 1
@@ -517,6 +634,18 @@ async function init() {
   for (const id of ['openChatGPT', 'openClaude']) {
     const button = $(id);
     button.addEventListener('click', () => void openChat(button.dataset.site as ChatSite));
+  }
+  $('sendToChat').addEventListener('click', () => void sendToChat());
+  if (chrome.tabs) {
+    // Follow the tab in front: the button is there only while it is a chat.
+    void findChatTab();
+    chrome.tabs.onActivated.addListener(() => void findChatTab());
+    chrome.tabs.onUpdated.addListener((_id, change) => {
+      if (change.status === 'complete') {
+        void findChatTab();
+      }
+    });
+    window.addEventListener('focus', () => void findChatTab());
   }
 
   // step 2
@@ -628,15 +757,15 @@ async function init() {
   renderPrompt();
   renderThemeSample();
   revalidate();
+  // In the panel, start where the work is: writing the prompt, or checking a quiz already pasted.
+  showView(narrow.matches && !draft.json.trim() ? 'write' : 'quiz');
 
   if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-    takeIncoming((await chrome.storage.local.get(INCOMING_KEY))[INCOMING_KEY] as IncomingQuiz | undefined);
-    chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === 'local' && changes[INCOMING_KEY]?.newValue) {
-        takeIncoming(changes[INCOMING_KEY].newValue as IncomingQuiz);
-      }
-    });
+    // Listen first, then read: a quiz sent while this page loads is not missed.
+    chrome.storage.session.onChanged.addListener(changes => takeChatQuiz(changes[PANEL_KEY]?.newValue as PanelQuiz | undefined));
+    takeChatQuiz((await chrome.storage.session.get(PANEL_KEY))[PANEL_KEY] as PanelQuiz | undefined);
     onSettingsChanged(followSettings);
+    onDraftChanged(followDraft);
   }
   document.body.dataset.ready = 'true';
 }

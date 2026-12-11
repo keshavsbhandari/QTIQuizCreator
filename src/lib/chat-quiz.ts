@@ -9,24 +9,35 @@ export interface ViewQuizMessage {
   json: string;
   /** Where the quiz came from, shown in the side panel ("ChatGPT", "Claude"). */
   site: string;
+  /** Sent by itself, not from a click: the panel is already open and Chrome would not open it anyway. */
+  auto?: boolean;
 }
 
-/** What the side panel shows, kept in chrome.storage.session under PANEL_KEY. */
+/** From the app to a chat tab: which chat is this? The tab answers with its ChatAnswer. */
+export interface PingMessage {
+  type: 'qtiq:ping';
+}
+
+/** From the app to a chat tab: put this prompt in the message box (the person sends it). */
+export interface InsertPromptMessage {
+  type: 'qtiq:insert-prompt';
+  text: string;
+}
+
+export interface ChatAnswer {
+  site: string;
+  ok?: boolean;
+}
+
+/** A quiz sent from a chat reply, kept in chrome.storage.session under PANEL_KEY until the app takes it. */
 export interface PanelQuiz {
   json: string;
   site: string;
-  /** When it was sent, so the panel can tell a new quiz from the one it shows. */
+  /** When it was sent, so the app takes each quiz once. */
   at: number;
 }
 
 export const PANEL_KEY = 'qtiq:panel';
-/** A quiz the side panel hands to the full page ("Open in editor"), in chrome.storage.local. */
-export const INCOMING_KEY = 'qtiq:incoming';
-
-export interface IncomingQuiz {
-  json: string;
-  at: number;
-}
 
 /**
  * The user's own messages, on each site (checked live, see VeilPrompt's adapters): they hold the

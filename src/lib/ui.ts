@@ -14,16 +14,17 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<
   return node;
 }
 
-// ---- page appearance (Auto / Light / Dark), kept in localStorage like BetterColab ----
+// ---- page appearance: light (the default) or dark, kept in localStorage so every page agrees ----
 
 export const PAGE_THEME_KEY = 'qtiq:page-theme';
+export type PageTheme = 'light' | 'dark';
 
-export function applyPageTheme(value = localStorage.getItem(PAGE_THEME_KEY) ?? 'auto') {
-  if (value === 'light' || value === 'dark') {
-    document.documentElement.dataset.theme = value;
-  } else {
-    delete document.documentElement.dataset.theme;
-  }
+export function pageTheme(): PageTheme {
+  return localStorage.getItem(PAGE_THEME_KEY) === 'dark' ? 'dark' : 'light';
+}
+
+export function applyPageTheme(value: PageTheme = pageTheme()) {
+  document.documentElement.dataset.theme = value;
 }
 
 // ---- small UI pieces ----

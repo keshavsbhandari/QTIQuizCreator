@@ -1,12 +1,29 @@
-import { quizInText, SITE_NAMES, USER_SELECTOR, type FoundQuiz, type ViewQuizMessage } from '@/lib/chat-quiz';
+import { quizInText, SITE_NAMES, USER_SELECTOR, type ChatAnswer, type FoundQuiz, type InsertPromptMessage, type PingMessage, type ViewQuizMessage } from '@/lib/chat-quiz';
 
 // On ChatGPT and Claude: a "View questions" button on each code block in a reply that holds a quiz.
-// It opens the side panel with the questions, ready to export.
+// It opens the side panel with the questions, ready to export. The side panel can also put its prompt in
+// this page's message box; the quiz in the reply that follows then goes to the panel by itself.
 export default defineContentScript({
   matches: ['https://chatgpt.com/*', 'https://chat.openai.com/*', 'https://claude.ai/*'],
   runAt: 'document_idle',
   main() {
-    new QuizButtons(SITE_NAMES[location.hostname] ?? 'the chat').start();
+    const site = SITE_NAMES[location.hostname] ?? 'the chat';
+    const buttons = new QuizButtons(site);
+    buttons.start();
+    chrome.runtime.onMessage.addListener((message: PingMessage | InsertPromptMessage, _sender, reply: (answer: ChatAnswer) => void) => {
+      if (message?.type === 'qtiq:ping') {
+        reply({ site });
+      } else if (message?.type === 'qtiq:insert-prompt' && typeof message.text === 'string') {
+        void insertPrompt(message.text).then(ok => {
+          if (ok) {
+            buttons.awaitReply();
+          }
+          reply({ site, ok });
+        });
+        return true;
+      }
+      return undefined;
+    });
   },
 });
 
@@ -31,10 +48,83 @@ const STYLE = `
 
 const ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5l1.5 1.5 2.5-3M2.5 11l1.5 1.5 2.5-3M9 4.5h4.5M9 11h4.5"/></svg>';
 
+// ---- the message box ----
+
+const COMPOSERS = ['#prompt-textarea', 'form div.ProseMirror[contenteditable="true"]', 'div.ProseMirror[contenteditable="true"]', '[contenteditable="true"][role="textbox"]', 'form textarea'];
+
+function findComposer(): HTMLElement | null {
+  for (const selector of COMPOSERS) {
+    for (const element of document.querySelectorAll<HTMLElement>(selector)) {
+      if (element.offsetParent !== null && !element.closest(USER_SELECTOR)) {
+        return element;
+      }
+    }
+  }
+  return null;
+}
+
+const tick = () => new Promise(resolve => setTimeout(resolve, 30));
+const squash = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+/**
+ * Adds the prompt at the end of the message box, through the editor's own input handling so the page
+ * sends what it shows. It never sends: the person attaches their material and sends it.
+ */
+async function insertPrompt(text: string): Promise<boolean> {
+  const composer = findComposer();
+  if (!composer) {
+    return false;
+  }
+  if (composer instanceof HTMLTextAreaElement) {
+    const value = composer.value.trim() ? `${composer.value.trimEnd()}\n\n${text}` : text;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(composer, value);
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    composer.focus();
+    return true;
+  }
+  const before = composer.innerText;
+  const lead = squash(text).slice(0, 60);
+  const took = () => squash(composer.innerText).includes(lead);
+  const toEnd = () => {
+    composer.focus();
+    const range = document.createRange();
+    range.selectNodeContents(composer);
+    range.collapse(false);
+    const selection = getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  };
+  const addition = before.trim() ? `\n\n${text}` : text;
+
+  // 1. Typed in: the editor sees ordinary input. Long text pasted into Claude becomes an attachment, so typing comes first.
+  toEnd();
+  await tick();
+  document.execCommand('insertText', false, addition);
+  await tick();
+  if (took()) {
+    return true;
+  }
+  // 2. Pasted, only if typing changed nothing (so the prompt is never added twice).
+  if (composer.innerText !== before) {
+    return false;
+  }
+  toEnd();
+  await tick();
+  const data = new DataTransfer();
+  data.setData('text/plain', addition);
+  composer.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  await tick();
+  return took() || composer.innerText !== before;
+}
+
+// ---- quiz buttons ----
+
 interface Block {
   text: string;
   found: FoundQuiz | null;
   button: HTMLButtonElement | null;
+  /** When the code last changed: a reply still streaming in keeps changing. */
+  changed: number;
 }
 
 class QuizButtons {
@@ -43,8 +133,53 @@ class QuizButtons {
   private scanTimer: number | undefined;
   private lastScan = 0;
   private framePending = false;
+  /** After the panel put a prompt here: the code blocks already on the page, and when to give up waiting. */
+  private waiting: { before: Set<HTMLElement>; until: number } | null = null;
+  private waitTimer: number | undefined;
 
   constructor(private site: string) {}
+
+  /** The next quiz to show up in a reply goes to the side panel without a click. */
+  awaitReply() {
+    this.waiting = { before: new Set(this.blocks.keys()), until: Date.now() + 30 * 60_000 };
+  }
+
+  /** Sends the new quiz once its code has stopped changing for a second. */
+  private checkReply() {
+    clearTimeout(this.waitTimer);
+    const waiting = this.waiting;
+    if (!waiting) {
+      return;
+    }
+    if (Date.now() > waiting.until) {
+      this.waiting = null;
+      return;
+    }
+    for (const [pre, block] of this.blocks) {
+      if (waiting.before.has(pre) || !block.found) {
+        continue;
+      }
+      const quiet = Date.now() - block.changed;
+      if (quiet < 1000) {
+        this.waitTimer = window.setTimeout(() => this.checkReply(), 1000 - quiet + 50);
+        return;
+      }
+      this.waiting = null;
+      this.send(block, true);
+      return;
+    }
+  }
+
+  private send(block: Block, auto = false, button?: HTMLButtonElement) {
+    const message: ViewQuizMessage = { type: 'qtiq:view-quiz', json: block.text, site: this.site, auto };
+    try {
+      chrome.runtime.sendMessage(message).catch(() => button && this.markStale(button));
+    } catch {
+      if (button) {
+        this.markStale(button);
+      }
+    }
+  }
 
   start() {
     const host = document.createElement('qtiq-quiz-buttons');
@@ -82,13 +217,14 @@ class QuizButtons {
       const text = (pre.querySelector('code') ?? pre).textContent ?? '';
       let block = this.blocks.get(pre);
       if (!block) {
-        block = { text: '', found: null, button: null };
+        block = { text: '', found: null, button: null, changed: 0 };
         this.blocks.set(pre, block);
       }
       if (block.text === text) {
         continue;
       }
       block.text = text;
+      block.changed = Date.now();
       block.found = quizInText(text);
       if (block.found && !block.button) {
         block.button = this.makeButton(block);
@@ -109,6 +245,7 @@ class QuizButtons {
       }
     }
     this.position();
+    this.checkReply();
   }
 
   private makeButton(block: Block): HTMLButtonElement {
@@ -116,15 +253,8 @@ class QuizButtons {
     button.type = 'button';
     button.dataset.qtiq = 'view-questions';
     button.innerHTML = `${ICON}<span></span>`;
-    button.addEventListener('click', () => {
-      const message: ViewQuizMessage = { type: 'qtiq:view-quiz', json: block.text, site: this.site };
-      try {
-        // Sent straight from the click: Chrome opens a side panel only in response to one.
-        chrome.runtime.sendMessage(message).catch(() => this.markStale(button));
-      } catch {
-        this.markStale(button);
-      }
-    });
+    // Sent straight from the click: Chrome opens a side panel only in response to one.
+    button.addEventListener('click', () => this.send(block, false, button));
     this.layer.append(button);
     return button;
   }

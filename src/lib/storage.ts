@@ -103,6 +103,19 @@ export function cleanDraft(draft: Draft): Draft {
 export const loadDraft = async () => cleanDraft(await read(KEYS.draft, DEFAULT_DRAFT));
 export const saveDraft = (draft: Draft) => write(KEYS.draft, draft);
 
+/** Calls back when another page (a side panel or a tab) saves the draft. */
+export function onDraftChanged(callback: (draft: Draft) => void) {
+  if (!hasChromeStorage()) {
+    return;
+  }
+  chrome.storage.onChanged.addListener((changes, area) => {
+    const next = changes[KEYS.draft]?.newValue;
+    if (area === 'local' && next && typeof next === 'object') {
+      callback(cleanDraft({ ...DEFAULT_DRAFT, ...next }));
+    }
+  });
+}
+
 export interface Preset {
   name: string;
   values: PresetValues;

@@ -2,13 +2,23 @@
 
 A Chrome extension for Canvas instructors. Write a multiple-choice quiz with ChatGPT or Claude, preview it with colored code and images, and download a QTI `.zip` that Canvas imports as a quiz.
 
-Everything runs in your browser. The extension talks to no server. It asks for `storage` and `sidePanel`, and runs on chatgpt.com and claude.ai only to put a **View questions** button on replies that hold a quiz.
+Everything runs in your browser. The extension talks to no server. It asks for `storage` and `sidePanel`, and runs on chatgpt.com and claude.ai only to put your prompt in the message box when you ask, and to find the quiz in replies.
+
+## How to use it
+
+Open ChatGPT or Claude and press **⌘⇧Q** (Ctrl+Shift+Q on Windows), or click the toolbar icon. QTIQuiz Creator opens in Chrome's side panel, beside the chat.
+
+1. **Write:** fill in the quiz details, then click **Put the prompt in this chat**. The prompt goes into the chat's message box; attach your material and send.
+2. **Quiz:** when the reply with the quiz arrives, it opens in the panel by itself: checked, previewed and ready to download.
+
+The shortcut can be changed at `chrome://extensions/shortcuts`. **Open in a tab** (the arrow at the top right of the panel) shows the same app in a full tab.
 
 ## What it does
 
-- **Prompt:** builds a prompt from your quiz details that asks the AI for quiz JSON.
-- **View questions:** on ChatGPT and Claude, a reply with quiz JSON in a code block gets a **View questions** button. It opens Chrome's side panel with the questions rendered, ready to download as a zip, or to open in the editor to add images.
-- **Paste and check:** or paste the AI's reply in the full page (fences and extra text are fine). Problems are listed by question.
+- **Prompt:** builds a prompt from your quiz details that asks the AI for quiz JSON, and puts it in the chat beside the panel (or opens a new chat with it).
+- **Quiz from the chat:** the quiz in the reply comes back to the panel by itself. Any other reply with quiz JSON in a code block gets a **View questions** button that sends it to the panel.
+- **Paste and check:** or paste the AI's reply into step 2 (fences and extra text are fine). Problems are listed by question.
+- **Light and dark:** a frosted-glass look, light by default; the moon button switches to dark.
 - **Preview:** see each question as Canvas will show it, with the correct answer marked.
 - **Code:** code in ```` ```python ```` fences is colored with one of 26 themes, with optional line numbers and a text size. Colors are written inline, so Canvas keeps them.
 - **Images:** add images to any question. They are packed into the zip, and Canvas copies them into the course's Files on import.
@@ -41,12 +51,11 @@ npm run e2e        # builds, then drives the extension in Chromium (Playwright)
 ## Layout
 
 ```
-src/entrypoints/background.ts   toolbar button opens the page; View questions opens the side panel
-src/entrypoints/options/        the full-tab page (HTML, CSS, main.ts)
-src/entrypoints/sidepanel/      the side panel: a quiz from a chat reply, ready to export
-src/entrypoints/chat.content.ts the View questions button on ChatGPT and Claude
+src/entrypoints/background.ts   toolbar icon and shortcut open the side panel; passes quizzes from chats to it
+src/entrypoints/options/        the app (HTML, CSS, main.ts), shown in the side panel or a full tab
+src/entrypoints/chat.content.ts on ChatGPT and Claude: puts the prompt in the message box, finds quizzes in replies
 src/lib/chat-quiz.ts            finding quiz JSON in replies; messages between the pieces
-src/lib/ui.ts                   page helpers shared by the full page and the side panel
+src/lib/ui.ts                   page helpers: theme, toast, question cards, export
 src/lib/quiz.ts                 parse and check the quiz JSON
 src/lib/prompt.ts               the prompt for the AI
 src/lib/richtext.ts             question text to Canvas-safe HTML

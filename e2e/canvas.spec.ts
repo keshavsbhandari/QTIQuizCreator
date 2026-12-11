@@ -79,7 +79,7 @@ function takePage(saved = '<p>Saved earlier</p>', preview = false): string {
   return `<!doctype html><html><head><title>Quiz</title><style>.screenreader-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .display_question { position: relative; } .flag_question { position: absolute; left: -30px; top: 0; display: block; width: 20px; height: 20px; }</style></head><body class="ic-app">
 <div id="application" class="ic-app"><header id="header" class="ic-app-header" style="position: fixed; left: 0; top: 0; bottom: 0; width: 84px;"></header>
-<div id="wrapper" class="ic-Layout-wrapper" style="margin-left: 84px;"><div id="not_right_side" style="display: flex;"><div id="content" class="ic-Layout-contentMain" style="flex: 1; padding: 24px 48px;">${instructions}
+<div id="wrapper" class="ic-Layout-wrapper" style="margin-left: 84px;"><div class="ic-app-nav-toggle-and-crumbs no-print"><button type="button" id="courseMenuToggle">☰</button><nav aria-label="breadcrumbs"><a href="/courses/1">Course</a> › <a href="/courses/1/quizzes">Quizzes</a></nav></div><div id="not_right_side" style="display: flex;"><div id="content" class="ic-Layout-contentMain" style="flex: 1; padding: 24px 48px;">${instructions}
 <form id="submit_quiz_form" class="all_questions"><div id="questions" class="assessing">${explorer}${code}${page}${spacer}${math}</div>
 <div class="form-actions"><span id="last_saved_indicator"></span><button type="button" id="submit_quiz_button" class="btn submit_button quiz_submit">Submit Quiz</button></div></form></div>
 ${sideCard([1, 2, 3, 4, 9], preview)}</div></div></div>
@@ -460,6 +460,13 @@ test('the take page gets the QTIQuiz look: question cards, a rail of the questio
   // Canvas's own parts are still there and still work.
   await expect(page.locator('#submit_quiz_button')).toBeVisible();
   await expect(page.locator('.qqc-dock button')).toHaveCount(3);
+  // The quiz has the page: Canvas's side bar and breadcrumbs are out of the way, and nothing is left room for.
+  await expect(page.locator('#header')).toBeHidden();
+  await expect(page.getByRole('navigation', { name: 'breadcrumbs' })).toBeHidden();
+  expect(await page.locator('#wrapper').evaluate(el => el.getBoundingClientRect().left - el.parentElement!.getBoundingClientRect().left)).toBe(0);
+  // Submit sits in the middle, under the questions.
+  const middle = (box: { x: number; width: number } | null) => box!.x + box!.width / 2;
+  expect(Math.abs(middle(await page.locator('#submit_quiz_button').boundingBox()) - middle(await page.locator('#questions').boundingBox()))).toBeLessThan(2);
   await page.close();
 });
 
@@ -484,6 +491,8 @@ test('the dock switches light and dark, and turns the look off; the choice is ke
   await expect(html).not.toHaveAttribute('data-qqc-theme', /.*/);
   await expect(page.locator('#question_1')).not.toHaveCSS('border-radius', '14px');
   await expect(page.locator('nav.qqc-rail')).toBeHidden();
+  await expect(page.locator('#header')).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'breadcrumbs' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Switch to light' })).toBeHidden();
   await expect(page.locator('#question_2 .qqc-editor-host')).toHaveAttribute('data-theme', 'light');
   await page.reload();
@@ -730,9 +739,13 @@ test('a teacher edits question text as students see it: equations drawn, code an
   expect(await page.evaluate(() => (window as unknown as { changes: number }).changes)).toBeGreaterThan(0);
 
   // Canvas's own editor, for its HTML view, and back; the choice is kept.
+  const changes = () => page.evaluate(() => (window as unknown as { changes: number }).changes);
+  const before = await changes();
   await page.getByRole('button', { name: 'Edit the HTML in Canvas’s editor instead' }).click();
   await expect(page.locator('.question_content_mount').first()).toBeVisible();
   await expect(host).toBeHidden();
+  // The question as it stands went to Canvas's editor on the way; then a change is made there.
+  await expect.poll(changes).toBeGreaterThan(before);
   await page.evaluate(() => ((window as unknown as { tinyContent: Record<string, string> }).tinyContent.question_content_0 += '<p>Added in Canvas.</p>'));
   await page.getByRole('button', { name: 'Edit as students see it' }).click();
   await expect(box).toContainText('Added in Canvas.');

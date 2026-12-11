@@ -54,6 +54,9 @@ ${L} { ${LIGHT} --qq-ui: ${UI}; }
 ${D} { ${DARK} color-scheme: dark; }
 ${under(L, PAGE)} { background: var(--qq-bg) !important; color: var(--qq-text); }
 ${L} #content, ${L} #right-side { font-family: var(--qq-ui); }
+/* While a quiz is taken, Canvas's side bar, course menu and breadcrumbs are out of the way: the quiz has the page. */
+${L} #header.ic-app-header, ${L} #left-side, ${L} .ic-app-nav-toggle-and-crumbs { display: none !important; }
+${L} #wrapper, ${L} #main { margin-left: 0 !important; }
 ${D} .ic-app-nav-toggle-and-crumbs { border-color: var(--qq-edge) !important; }
 ${D} .ic-app-nav-toggle-and-crumbs a, ${D} #left-side a, ${D} #right-side a { color: var(--qq-text2) !important; }
 ${D} #left-side .active, ${D} #left-side a:hover { color: var(--qq-text) !important; }
@@ -113,7 +116,7 @@ ${L} ${TAKE.questions} .next-question.btn-primary { border-color: var(--qq-accen
 ${L} ${TAKE.questions} .previous-question:hover, ${L} ${TAKE.questions} .next-question:hover { border-color: var(--qq-accent); }
 
 /* Saving and Submit. */
-${L} ${TAKE.form} > .form-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; padding: 6px 0 28px; border: 0; background: transparent; }
+${L} ${TAKE.form} > .form-actions { display: flex; flex-direction: column-reverse; align-items: center; justify-content: center; gap: 10px; width: auto; margin: 0; padding: 10px 0 32px; border: 0; background: transparent; text-align: center; }
 ${L} #last_saved_indicator { color: var(--qq-text3); font-size: 13px; }
 ${L} #submit_quiz_button { padding: 10px 18px; border: 0; border-radius: 10px; background: var(--qq-accent) !important; color: var(--qq-on-accent) !important; font: 600 14px/1.2 var(--qq-ui); text-shadow: none; }
 ${L} #submit_quiz_button:hover { filter: brightness(1.06); }

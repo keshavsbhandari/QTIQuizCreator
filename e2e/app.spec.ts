@@ -35,6 +35,8 @@ test.beforeAll(async () => {
     channel: 'chromium',
     headless: true,
     acceptDownloads: true,
+    // Medium width: the cards stack, so Build and Preview are both open. The deck has its own test.
+    viewport: { width: 960, height: 900 },
     args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
   });
   let [worker] = context.serviceWorkers();
@@ -46,6 +48,21 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await context.close();
 });
+
+/** Pastes into step 2. Wide, the paste box is in Build, which a shown quiz folds under Preview. */
+async function paste(page: Page, json: string) {
+  if (((await page.locator('#panelBuild').getAttribute('class')) ?? '').includes('folded')) {
+    await page.click('#foldBuild');
+  }
+  await page.fill('#json', json);
+}
+
+/** Wide, brings a card of the deck on top. */
+async function show(page: Page, card: 'Build' | 'Preview') {
+  if (((await page.locator(`#panel${card}`).getAttribute('class')) ?? '').includes('folded')) {
+    await page.click(`#fold${card}`);
+  }
+}
 
 async function openApp(): Promise<Page> {
   const page = await context.newPage();
@@ -306,45 +323,170 @@ test('page is light by default and the theme button switches to dark', async () 
   await page.close();
 });
 
-test('Preview folds away until there is a quiz; Build and Preview fold, never both', async () => {
+test('wide, the cards are a deck: Preview comes on top with a quiz, and strips drag to reorder', async () => {
   const page = await openApp();
   await page.setViewportSize({ width: 1280, height: 860 });
-  await page.fill('#json', '');
+  await page.evaluate(() => localStorage.removeItem('qtiq:deck-order'));
+  await page.reload();
+  await page.waitForSelector('body[data-ready="true"]');
+  await paste(page, '');
   const build = page.locator('#panelBuild');
   const preview = page.locator('#panelPreview');
   const folded = /\bfolded\b/;
+  const box = async (sel: string) => (await page.locator(sel).boundingBox())!;
+  const settled = () => page.waitForFunction(() => document.getElementById('panelPreview')!.getAnimations().length === 0 && document.getElementById('panelBuild')!.getAnimations().length === 0);
 
-  // No quiz: Preview is only its strip, and cannot be opened; Build spreads over two columns.
+  // No quiz: Build is open in two columns; Preview is a strip on top of its right edge, and stays shut.
+  await expect(build).not.toHaveClass(folded);
   await expect(preview).toHaveClass(folded);
   await expect(page.locator('#foldPreview')).toHaveAttribute('aria-disabled', 'true');
-  await expect(page.locator('#previewNote')).toHaveText('Paste a quiz to see it');
-  // Folding animates; wait for it to settle.
-  await expect.poll(async () => (await preview.boundingBox())!.width).toBeLessThan(70);
-  const x = async (sel: string) => (await page.locator(sel).boundingBox())!.x;
-  await expect.poll(async () => (await x('.part-paste')) - (await x('.part-write'))).toBeGreaterThan(300);
-  // Clicking it anyway does nothing (forced: Playwright will not click an aria-disabled control).
+  await settled();
+  expect((await box('#panelPreview')).width).toBeLessThan(70);
+  expect((await box('#panelPreview')).x).toBeLessThan((await box('#panelBuild')).x + (await box('#panelBuild')).width); // overlaps
+  expect((await box('.part-paste')).x - (await box('.part-write')).x).toBeGreaterThan(300);
   await page.click('#foldPreview', { force: true });
   await expect(preview).toHaveClass(folded);
 
-  // A quiz opens it.
-  await page.fill('#json', JSON.stringify(QUIZ));
+  // A quiz: Preview comes on top; Build is its strip, under Preview's edge. Download is right there.
+  await paste(page, JSON.stringify(QUIZ));
   await expect(preview).not.toHaveClass(folded);
-  await expect(page.locator('#foldPreview')).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.locator('#previewNote')).toHaveText('2 questions');
-  await expect(page.locator('#questions > li').first()).toBeVisible();
+  await expect(build).toHaveClass(folded);
+  await expect(preview).toHaveCSS('z-index', '2');
+  await settled();
+  expect((await box('#panelBuild')).width).toBeLessThan(70);
+  const downloading = page.waitForEvent('download');
+  await page.click('#previewDownload');
+  expect((await downloading).suggestedFilename()).toMatch(/\.zip$/);
 
-  // Folding Build widens the preview; folding Preview then opens Build again.
+  // Build's strip puts Build back on top.
+  await page.click('#foldBuild');
+  await expect(build).not.toHaveClass(folded);
+  await expect(preview).toHaveClass(folded);
+  await page.click('#foldPreview');
+  await expect(preview).not.toHaveClass(folded);
+
+  // Drag Preview's strip to the left of Build: Preview is first in the deck, and stays so after a reload.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await settled();
+  const strip = await box('#foldPreview');
+  await page.mouse.move(strip.x + 20, strip.y + 150);
+  await page.mouse.down();
+  await page.mouse.move(30, strip.y + 160, { steps: 8 });
+  await page.mouse.up();
+  await expect(preview).not.toHaveClass(folded); // A drag is not a click.
+  await expect(page.locator('#toast')).toContainText('Preview is now first');
+  await settled();
+  expect((await box('#panelPreview')).x).toBeLessThan((await box('#panelBuild')).x);
+  await page.reload();
+  await page.waitForSelector('body[data-ready="true"]');
+  await settled();
+  expect((await box('#panelPreview')).x).toBeLessThan((await box('#panelBuild')).x);
+  await expect(build).toHaveCSS('z-index', '2'); // Now Build lies over Preview's edge.
+
+  // Narrower: the cards stack and fold in place, never both.
+  await page.setViewportSize({ width: 900, height: 860 });
   await page.click('#foldBuild');
   await expect(build).toHaveClass(folded);
-  await expect(page.locator('.part-write')).toBeHidden();
   await page.click('#foldPreview');
   await expect(preview).toHaveClass(folded);
   await expect(build).not.toHaveClass(folded);
-
-  // Cleared: folded again, and Build is open.
-  await page.click('#foldPreview');
-  await page.fill('#json', '');
-  await expect(preview).toHaveClass(folded);
-  await expect(build).not.toHaveClass(folded);
+  await page.evaluate(() => localStorage.removeItem('qtiq:deck-order'));
   await page.close();
 });
+
+
+test('the preview can be edited: questions, answers, the correct one, title; and undone', async () => {
+  const page = await openApp();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await paste(page, JSON.stringify(QUIZ));
+  await show(page, 'Preview');
+  const first = page.locator('#questions > li').first();
+  const json = async () => JSON.parse(await page.locator('#json').inputValue());
+
+  await page.click('button[aria-label="Edit question 2"]');
+  const editor = page.locator('.question.editing');
+  await expect(editor).toBeVisible();
+  // While one question is open, the others wait.
+  await expect(page.locator('button[aria-label="Edit question 1"]')).toBeDisabled();
+
+  await editor.getByLabel('Question 2 text', { exact: true }).fill('Which keyword starts a counting loop in `Python`?');
+  await editor.getByLabel('Answer B', { exact: true }).fill('while');
+  await editor.getByLabel('B is the correct answer', { exact: true }).check({ force: true });
+  await editor.getByLabel('Feedback for answer B', { exact: true }).fill('while repeats until a condition fails.');
+  await editor.getByRole('button', { name: 'Add an answer' }).click();
+  await editor.getByLabel('Answer D', { exact: true }).fill('do');
+  await editor.getByRole('button', { name: 'Remove answer C' }).click();
+
+  // Two answers the same is caught before saving.
+  await editor.getByLabel('Answer C', { exact: true }).fill('for');
+  await editor.getByRole('button', { name: 'Save' }).click();
+  await expect(editor.locator('.edit-error')).toContainText('Answer C: repeats another option');
+  await editor.getByLabel('Answer C', { exact: true }).fill('do');
+  await editor.getByRole('button', { name: 'Save' }).click();
+
+  await expect(editor).toHaveCount(0);
+  await expect(page.locator('#toast')).toContainText('Saved question 2.');
+  const second = page.locator('#questions > li').nth(1);
+  await expect(second).toContainText('counting loop');
+  await expect(second.locator('.answer.correct')).toContainText('while');
+  // The JSON is the edited quiz, so the export uses it.
+  const edited = await json();
+  expect(edited.questions[1]).toEqual({
+    question: 'Which keyword starts a counting loop in `Python`?',
+    options: [['for', '', ''], ['while', '*', 'while repeats until a condition fails.'], ['do', '', '']],
+  });
+  await expect(page.locator('#status')).toContainText('Ready');
+
+  // Title and description.
+  await page.click('#editDetails');
+  await page.getByLabel('Quiz title', { exact: true }).last().fill('Loops, edited');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect(page.locator('#quizTitle')).toHaveText('Loops, edited');
+  expect((await json()).title).toBe('Loops, edited');
+
+  // Delete a question, then undo all three edits, one at a time.
+  await page.click('button[aria-label="Edit question 1"]');
+  await page.locator('.question.editing').getByRole('button', { name: 'Delete question' }).click();
+  await expect(page.locator('#questions > li')).toHaveCount(1);
+  await expect(page.locator('#undoEdit')).toBeVisible();
+  for (let i = 0; i < 3; i++) {
+    await page.click('#undoEdit');
+  }
+  await expect(page.locator('#undoEdit')).toBeHidden();
+  expect(await json()).toEqual(QUIZ);
+  await expect(first).toContainText('What does this print?');
+
+  // Escape closes an editor without saving.
+  await page.click('button[aria-label="Edit question 1"]');
+  await page.locator('.question.editing textarea').first().fill('Changed my mind');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.question.editing')).toHaveCount(0);
+  expect(await json()).toEqual(QUIZ);
+  await page.close();
+});
+
+test('an image stays with its question when the question is edited', async () => {
+  const page = await openApp();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await paste(page, JSON.stringify(QUIZ));
+  await show(page, 'Preview'); // The same quiz as before: it does not come on top by itself.
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('#questions > li').nth(1).getByRole('button', { name: 'Add image' }).click();
+  await (await chooser).setFiles({ name: 'loop.png', mimeType: 'image/png', buffer: PNG });
+  await expect(page.locator('#questions > li').nth(1).locator('.image')).toHaveCount(1);
+
+  await page.click('button[aria-label="Edit question 2"]');
+  await page.getByLabel('Question 2 text', { exact: true }).fill('Which keyword starts a for loop?');
+  await page.locator('.question.editing').getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#questions > li').nth(1).locator('.image')).toHaveCount(1);
+  await expect(page.locator('#orphans')).toBeHidden();
+
+  // Undo puts the text back, and the image with it.
+  await page.click('#undoEdit');
+  await expect(page.locator('#questions > li').nth(1)).toContainText('Which keyword starts a loop');
+  await expect(page.locator('#questions > li').nth(1).locator('.image')).toHaveCount(1);
+  await page.locator('#questions > li').nth(1).getByRole('button', { name: 'Remove' }).click();
+  await paste(page, '');
+  await page.close();
+});
+

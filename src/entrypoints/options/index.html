@@ -250,8 +250,19 @@
           <div id="previewBody" class="panel-body preview">
           <div class="preview-head">
             <h2 id="h-preview" class="sr-only">Preview</h2>
-            <p class="fine">Correct answers are marked here. In the export, answers are put in a random order.</p>
+            <p class="fine">Correct answers are marked. Fix anything with <strong>Edit</strong>; no need to ask the AI again. The export puts answers in a random order.</p>
             <span id="previewCount" class="fine"></span>
+          </div>
+          <div id="quizHead" class="quiz-head" hidden>
+            <div id="quizHeadText" class="quiz-head-text">
+              <h3 id="quizTitle"></h3>
+              <p id="quizDescription" class="say"></p>
+            </div>
+            <div class="quiz-head-actions">
+              <button type="button" id="undoEdit" class="small quiet" hidden>Undo edit</button>
+              <button type="button" id="editDetails" class="small">Edit</button>
+              <button type="button" id="previewDownload" class="small main">Download .zip</button>
+            </div>
           </div>
           <div id="orphans" class="orphans" hidden></div>
           <ol id="questions" class="questions"></ol>

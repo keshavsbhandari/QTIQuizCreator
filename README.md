@@ -19,8 +19,8 @@ The shortcut can be changed at `chrome://extensions/shortcuts`. **Open in a tab*
 - **Examples:** ten ready-made settings, one per department (Computer Science, Mathematics, Physics, Chemistry, Biology, History, English & Literature, Economics, Psychology, Nursing & Health Sciences), each asking for 10 questions on a topic. Pick one from the settings menu, change what you like, and save it under your own name.
 - **Quiz from the chat:** the quiz in the reply comes back to the panel by itself. Any other reply with quiz JSON in a code block gets a **View questions** button that sends it to the panel.
 - **Paste and check:** or paste the AI's reply into step 2 (fences and extra text are fine). Problems are listed by question.
-- **Look:** frosted glass, light by default; the moon button switches to dark. In a wide window, Build and Preview are fold cards side by side: Preview folds to a strip until there is a quiz, and either can be folded to give the other room.
-- **Preview:** see each question as Canvas will show it, with the correct answer marked.
+- **Look:** frosted glass, light by default; the moon button switches to dark. In a wide window, Build and Preview are a deck of cards, each lying over the edge of the one before: a quiz brings Preview on top, a click on a strip brings that card back, and strips can be dragged to reorder the deck.
+- **Preview and edit:** see each question as Canvas will show it, with the correct answer marked. Fix small mistakes in place (question text, answers, which one is correct, feedback, the title) instead of asking the AI again; **Undo edit** takes a change back.
 - **Code:** code in ```` ```python ```` fences is colored with one of 26 themes, with optional line numbers and a text size. Colors are written inline, so Canvas keeps them.
 - **Images:** add images to any question. They are packed into the zip, and Canvas copies them into the course's Files on import.
 - **Export:** points per question, attempts and answer shuffling. Answer order is randomized so the correct answer is not always first.

@@ -1,4 +1,4 @@
-import { parseQuizJSON, questionKey, validateQuiz } from './quiz';
+import { parseQuizJSON, questionKey, quizToJson, validateQuiz } from './quiz';
 
 const good = {
   title: 'T',
@@ -72,4 +72,19 @@ it('reads a ```json reply whose questions hold their own code fences, keeping in
   const { quiz, problems } = validateQuiz(reply);
   expect(problems).toEqual([]);
   expect(quiz?.questions[0]?.question).toContain('def f(n):\n    if n == 0:\n        return 0');
+});
+
+describe('quizToJson', () => {
+  it('writes a quiz back in the format it was read from, unchanged', () => {
+    const quiz = {
+      title: 'Edited',
+      description: 'With "quotes" and a\nnew line',
+      questions: [
+        { question: 'What prints?\n\n```python\nprint(1)\n```', options: [['1', '*', 'Yes'], ['2', '', '']] as [string, string, string][] },
+      ],
+    };
+    const json = quizToJson(quiz);
+    expect(validateQuiz(json)).toEqual({ quiz, problems: [] });
+    expect(JSON.parse(json).questions[0].options[0]).toEqual(['1', '*', 'Yes']);
+  });
 });

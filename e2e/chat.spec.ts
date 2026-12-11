@@ -289,7 +289,7 @@ test('from the panel, the prompt goes into the chat beside it, and the quiz in t
 
 test('the panel and a tab stay in step', async () => {
   const panel = await openApp();
-  const tab = await openApp(1200);
+  const tab = await openApp(960);
   // Headless, every page claims focus; in Chrome only the one being typed in has it.
   await panel.evaluate(() => {
     document.hasFocus = () => false;

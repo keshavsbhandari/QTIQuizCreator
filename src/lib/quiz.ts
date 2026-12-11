@@ -129,3 +129,16 @@ export function validateQuiz(input: string | unknown): Validation {
 export function questionKey(question: { question: string }): string {
   return question.question.trim().replace(/\s+/g, ' ');
 }
+
+/** The quiz as JSON in the format the AI writes, for a quiz edited in the preview. */
+export function quizToJson(quiz: Quiz): string {
+  return JSON.stringify(
+    {
+      title: quiz.title,
+      description: quiz.description,
+      questions: quiz.questions.map(q => ({ question: q.question, options: q.options.map(o => [o[0], o[1], o[2]]) })),
+    },
+    null,
+    2,
+  );
+}

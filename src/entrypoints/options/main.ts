@@ -8,8 +8,8 @@ import { $, applyPageTheme, downloadQuizZip, el, exportSummary, fillSelect, PAGE
 import { EXAMPLES, exampleFor, exampleKey, exampleName } from '@/lib/examples';
 import { PANEL_KEY, type ChatAnswer, type InsertPromptMessage, type PanelQuiz, type PingMessage } from '@/lib/chat-quiz';
 import { loadDraft, loadPresets, loadSettings, onDraftChanged, onSettingsChanged, saveDraft, savePresets, saveSettings, type Draft, type Preset, type Settings } from '@/lib/storage';
-import { questionKey, validateQuiz } from '@/lib/quiz';
-import type { Quiz, QuizImage, RenderCode } from '@/lib/types';
+import { questionKey, quizToJson, validateQuiz } from '@/lib/quiz';
+import type { OptionTuple, Quiz, QuizImage, QuizQuestion, RenderCode } from '@/lib/types';
 
 // ---- page appearance: light by default, or dark ----
 
@@ -330,38 +330,73 @@ function setupGlassLight() {
   }, { passive: true });
 }
 
-// ---- fold cards: Build and Preview ----
+// ---- the deck: Build and Preview ----
+// Wide, the cards lie side by side like a deck, each one over the edge of the one before it. One is
+// open; the others are just their strips. A quiz brings Preview on top. A strip is dragged to
+// reorder the deck. Narrower, the cards stack one under the other and fold in place.
 
-/** Folded by the person while a quiz is shown. With no quiz, Preview is always folded. */
+type Card = 'build' | 'preview';
+const DECK_KEY = 'qtiq:deck-order';
+const wide = window.matchMedia('(min-width: 981px)');
+const panels = (): Record<Card, HTMLElement> => ({ build: $('panelBuild'), preview: $('panelPreview') });
+const strips = (): Record<Card, HTMLElement> => ({ build: $('foldBuild'), preview: $('foldPreview') });
+
+let order: Card[] = loadOrder();
+/** The open card in the deck. */
+let active: Card = 'build';
+/** Stacked (narrow): folded by the person. With no quiz, Preview is always folded. */
 let previewFoldedByUser = false;
 let buildFoldedByUser = false;
 let hadQuiz = false;
 
-function renderFolds() {
-  if (quiz && !hadQuiz) {
-    previewFoldedByUser = false; // A new quiz opens the preview.
-  }
-  hadQuiz = !!quiz;
-  const previewFolded = !quiz || previewFoldedByUser;
-  const buildFolded = buildFoldedByUser && !previewFolded; // Never both.
-  const n = quiz?.questions.length ?? 0;
-  for (const [panel, strip, folded] of [
-    [$('panelBuild'), $<HTMLButtonElement>('foldBuild'), buildFolded],
-    [$('panelPreview'), $<HTMLButtonElement>('foldPreview'), previewFolded],
-  ] as const) {
-    panel.classList.toggle('folded', folded);
-    strip.setAttribute('aria-expanded', String(!folded));
-    // Without a quiz there is nothing to show, and Build has to stay open.
-    strip.setAttribute('aria-disabled', String(!quiz));
-  }
-  $('view-quiz').classList.toggle('preview-folded', previewFolded);
-  $('previewNote').textContent = quiz ? `${n} question${n === 1 ? '' : 's'}` : 'Paste a quiz to see it';
-  $('foldPreview').title = !quiz ? 'Paste a quiz in step 2 to see the preview' : previewFolded ? 'Show the preview' : 'Fold the preview';
-  $('foldBuild').title = !quiz ? '' : buildFolded ? 'Show the quiz settings' : 'Fold the quiz settings to widen the preview';
+function loadOrder(): Card[] {
+  const saved = localStorage.getItem(DECK_KEY);
+  return saved === 'preview,build' ? ['preview', 'build'] : ['build', 'preview'];
 }
 
-function toggleFold(which: 'build' | 'preview') {
+function renderFolds() {
+  if (quiz && !hadQuiz) {
+    // A new quiz: Preview comes on top.
+    active = 'preview';
+    previewFoldedByUser = false;
+  }
   if (!quiz) {
+    active = 'build';
+  }
+  hadQuiz = !!quiz;
+  const deck = wide.matches;
+  const folded: Record<Card, boolean> = deck
+    ? { build: active !== 'build', preview: active !== 'preview' }
+    : { preview: !quiz || previewFoldedByUser, build: buildFoldedByUser && !(!quiz || previewFoldedByUser) };
+  const n = quiz?.questions.length ?? 0;
+  for (const card of ['build', 'preview'] as const) {
+    const panel = panels()[card];
+    const strip = strips()[card];
+    panel.classList.toggle('folded', folded[card]);
+    strip.setAttribute('aria-expanded', String(!folded[card]));
+    // Without a quiz there is nothing to show, and Build has to stay open.
+    strip.setAttribute('aria-disabled', String(!quiz));
+    // In the deck, each card lies over the one before it.
+    const place = order.indexOf(card);
+    panel.style.order = deck ? String(place) : '';
+    panel.style.zIndex = deck ? String(place + 1) : '';
+    panel.classList.toggle('stacked', deck && place > 0);
+  }
+  $('view-quiz').classList.toggle('preview-folded', folded.preview);
+  $('previewNote').textContent = quiz ? `${n} question${n === 1 ? '' : 's'}` : 'Paste a quiz to see it';
+  const move = deck && quiz ? '. Drag to reorder' : '';
+  $('foldPreview').title = !quiz ? 'Paste a quiz in step 2 to see the preview' : folded.preview ? `Show the preview${move}` : `Fold the preview${move}`;
+  $('foldBuild').title = !quiz ? '' : folded.build ? `Show the quiz settings${move}` : `Fold the quiz settings${move}`;
+}
+
+function toggleFold(which: Card) {
+  if (!quiz) {
+    return;
+  }
+  if (wide.matches) {
+    // A click on a strip puts that card on top; on the open card's own strip, the other one.
+    active = active === which ? (which === 'build' ? 'preview' : 'build') : which;
+    renderFolds();
     return;
   }
   const buildFolded = $('panelBuild').classList.contains('folded');
@@ -380,11 +415,75 @@ function toggleFold(which: 'build' | 'preview') {
   renderFolds();
 }
 
+/** Drag a strip sideways to move its card in the deck; a click without a drag still folds. */
+function setupDeckDrag() {
+  for (const card of ['build', 'preview'] as const) {
+    const strip = strips()[card];
+    const panel = panels()[card];
+    let start: { x: number; id: number } | null = null;
+    let dragged = false;
+
+    strip.addEventListener('pointerdown', event => {
+      if (!wide.matches || !quiz || event.button !== 0) {
+        return;
+      }
+      start = { x: event.clientX, id: event.pointerId };
+      dragged = false;
+      strip.setPointerCapture(event.pointerId);
+    });
+    strip.addEventListener('pointermove', event => {
+      if (!start || event.pointerId !== start.id) {
+        return;
+      }
+      const dx = event.clientX - start.x;
+      if (!dragged && Math.abs(dx) < 6) {
+        return;
+      }
+      dragged = true;
+      panel.classList.add('dragging');
+      panel.style.transform = `translateX(${dx}px)`;
+    });
+    const end = (event: PointerEvent) => {
+      if (!start) {
+        return;
+      }
+      if (dragged) {
+        panel.classList.remove('dragging');
+        panel.style.transform = '';
+        // Its new place: before every card whose middle the pointer is left of.
+        const others = order.filter(c => c !== card);
+        const place = others.findIndex(other => {
+          const rect = panels()[other].getBoundingClientRect();
+          return event.clientX < rect.left + rect.width / 2;
+        });
+        others.splice(place === -1 ? others.length : place, 0, card);
+        if (others.join() !== order.join()) {
+          order = others;
+          localStorage.setItem(DECK_KEY, order.join());
+          renderFolds();
+          toast(order[0] === 'preview' ? 'Preview is now first in the deck.' : 'Build is now first in the deck.');
+        }
+      }
+      start = null;
+    };
+    strip.addEventListener('pointerup', end);
+    strip.addEventListener('pointercancel', end);
+    // A drag ends with a click on the strip: that click is not a fold.
+    strip.addEventListener('click', event => {
+      if (dragged) {
+        dragged = false;
+        event.stopImmediatePropagation();
+      }
+    }, { capture: true });
+  }
+  wide.addEventListener('change', renderFolds);
+}
+
 function renderPreview() {
   const list = $('questions');
   list.replaceChildren();
   $('previewEmpty').hidden = !!quiz;
-  $('previewCount').textContent = quiz ? `${quiz.questions.length} questions` : '';
+  $('previewCount').textContent = quiz ? `${quiz.questions.length} question${quiz.questions.length === 1 ? '' : 's'}` : '';
   renderFolds();
   ($('download') as HTMLButtonElement).disabled = !quiz;
 
@@ -407,25 +506,35 @@ function renderPreview() {
     );
   }
 
+  renderQuizHead();
   if (!quiz) {
     return;
   }
   const render = renderer();
   const language = settings.defaultLanguage;
   quiz.questions.forEach((question, index) => {
+    if (editing === index) {
+      list.append(questionEditor(question, index));
+      return;
+    }
     const key = questionKey(question);
     const attached = images.filter(image => image.questionKey === key);
 
     const { item, head } = questionCard(question, index, render, language, attached.map(image => ({ src: imageUrl(image), alt: image.alt })));
 
-    const add = el('button', { type: 'button', className: 'small', textContent: 'Add image' });
+    const edit = el('button', { type: 'button', className: 'small', textContent: 'Edit', disabled: editing !== null });
+    edit.setAttribute('aria-label', `Edit question ${index + 1}`);
+    edit.addEventListener('click', () => startEditing(index));
+
+    // Adding an image redraws the preview, so it waits while a question is open.
+    const add = el('button', { type: 'button', className: 'small', textContent: 'Add image', disabled: editing !== null });
     add.dataset.question = String(index + 1);
     add.addEventListener('click', () => {
       pendingImageKey = key;
       $<HTMLInputElement>('imageFile').click();
     });
 
-    head.append(add);
+    head.append(el('span', { className: 'question-actions' }, edit, add));
     if (attached.length) {
       head.after(el('div', { className: 'images' }, ...attached.map(imageCard)));
     }
@@ -433,7 +542,202 @@ function renderPreview() {
   });
 }
 
+// ---- editing the quiz in the preview: small fixes without asking the AI again ----
+
+/** What is open for editing: a question's index, the title and description, or nothing. */
+let editing: number | 'details' | null = null;
+/** Before each edit: the quiz JSON, and the images that moved to a question's new text. */
+const undoStack: { json: string; moved: { image: QuizImage; from: string }[] }[] = [];
+
+function startEditing(what: number | 'details') {
+  editing = what;
+  renderPreview();
+  const field = what === 'details' ? $('quizHead').querySelector<HTMLElement>('input') : $('questions').querySelector<HTMLElement>('.question.editing textarea');
+  field?.focus();
+}
+
+function stopEditing() {
+  editing = null;
+  renderPreview();
+}
+
+/** Saves an edited quiz as the quiz JSON, the same as if it had been pasted. */
+async function commitQuiz(next: Quiz, message: string, rename?: { from: string; to: string }) {
+  const moved: { image: QuizImage; from: string }[] = [];
+  if (rename && rename.from !== rename.to) {
+    // Images belong to a question by its text: they follow it to the new text.
+    for (const image of images.filter(i => i.questionKey === rename.from)) {
+      moved.push({ image, from: image.questionKey });
+      image.questionKey = rename.to;
+      await updateImage(image);
+    }
+  }
+  undoStack.push({ json: draft.json, moved });
+  if (undoStack.length > 50) {
+    undoStack.shift();
+  }
+  setJson(quizToJson(next));
+  toast(message);
+}
+
+function setJson(json: string) {
+  draft.json = json;
+  $<HTMLTextAreaElement>('json').value = json;
+  persistDraft();
+  revalidate();
+}
+
+async function undoEdit() {
+  const last = undoStack.pop();
+  if (!last) {
+    return;
+  }
+  for (const { image, from } of last.moved) {
+    image.questionKey = from;
+    await updateImage(image);
+  }
+  setJson(last.json);
+  toast('Undid the last edit.');
+}
+
+/** The quiz's title and description, shown above the questions, with Edit and Undo. */
+function renderQuizHead() {
+  const head = $('quizHead');
+  head.hidden = !quiz;
+  $('undoEdit').hidden = undoStack.length === 0;
+  const button = $<HTMLButtonElement>('editDetails');
+  button.disabled = editing !== null;
+  if (!quiz) {
+    return;
+  }
+  const text = $('quizHeadText');
+  if (editing !== 'details') {
+    text.replaceChildren(
+      el('h3', { id: 'quizTitle', textContent: quiz.title }),
+      el('p', { id: 'quizDescription', className: 'say', textContent: quiz.description, hidden: !quiz.description }),
+    );
+    button.hidden = false;
+    return;
+  }
+  button.hidden = true;
+  const title = el('input', { type: 'text', value: quiz.title });
+  title.setAttribute('aria-label', 'Quiz title');
+  const description = el('textarea', { className: 'grow', value: quiz.description, rows: 1, placeholder: 'Description for students' });
+  description.setAttribute('aria-label', 'Quiz description');
+  const error = el('p', { className: 'edit-error' });
+  error.setAttribute('role', 'alert');
+  const save = () => {
+    const next: Quiz = { ...structuredClone(quiz!), title: title.value.trim(), description: description.value.trim() };
+    const result = validateQuiz(next);
+    if (result.problems.length) {
+      error.textContent = result.problems.join(' ');
+      return;
+    }
+    void commitQuiz(next, 'Saved the title and description.');
+  };
+  text.replaceChildren(el('div', { className: 'editor' }, title, description, error, editorButtons(save)));
+  wireEditorKeys(text, save);
+}
+
+function editorButtons(save: () => void, extra?: HTMLElement): HTMLElement {
+  const saveButton = el('button', { type: 'button', className: 'small main', textContent: 'Save' });
+  saveButton.addEventListener('click', save);
+  const cancel = el('button', { type: 'button', className: 'small', textContent: 'Cancel' });
+  cancel.addEventListener('click', stopEditing);
+  return el('div', { className: 'editor-buttons' }, saveButton, cancel, ...(extra ? [extra] : []));
+}
+
+/** Escape cancels; Ctrl or Cmd + Enter saves. */
+function wireEditorKeys(root: HTMLElement, save: () => void) {
+  root.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      stopEditing();
+    } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      save();
+    }
+  });
+}
+
+/** A question opened for editing: its text, its answers (the letter marks the correct one), and feedback. */
+function questionEditor(question: QuizQuestion, index: number): HTMLLIElement {
+  const options: OptionTuple[] = structuredClone(question.options);
+  const text = el('textarea', { className: 'grow code-input', value: question.question, rows: 2 });
+  text.setAttribute('aria-label', `Question ${index + 1} text`);
+  const rows = el('div', { className: 'edit-options' });
+  const error = el('p', { className: 'edit-error' });
+  error.setAttribute('role', 'alert');
+
+  const renderRows = () => {
+    rows.replaceChildren(
+      ...options.map((option, oi) => {
+        const letter = String.fromCharCode(65 + oi);
+        const correct = el('input', { type: 'radio', name: `correct-${index}`, checked: option[1] === '*' });
+        correct.setAttribute('aria-label', `${letter} is the correct answer`);
+        correct.addEventListener('change', () => options.forEach((o, i) => (o[1] = i === oi ? '*' : '')));
+        const mark = el('label', { className: 'edit-letter', title: 'Mark as the correct answer' }, correct, el('span', {}, letter));
+        const answer = el('textarea', { className: 'grow', value: option[0], rows: 1, placeholder: 'Answer' });
+        answer.setAttribute('aria-label', `Answer ${letter}`);
+        answer.addEventListener('input', () => (option[0] = answer.value));
+        const feedback = el('textarea', { className: 'grow feedback-input', value: option[2], rows: 1, placeholder: 'Feedback (optional)' });
+        feedback.setAttribute('aria-label', `Feedback for answer ${letter}`);
+        feedback.addEventListener('input', () => (option[2] = feedback.value));
+        const remove = el('button', { type: 'button', className: 'small quiet', textContent: 'Remove', disabled: options.length <= 2 });
+        remove.setAttribute('aria-label', `Remove answer ${letter}`);
+        remove.addEventListener('click', () => {
+          options.splice(oi, 1);
+          renderRows();
+        });
+        return el('div', { className: 'edit-option' }, mark, answer, remove, feedback);
+      }),
+    );
+  };
+  renderRows();
+
+  const addAnswer = el('button', { type: 'button', className: 'small', textContent: 'Add an answer' });
+  addAnswer.addEventListener('click', () => {
+    options.push(['', '', '']);
+    renderRows();
+    rows.querySelector<HTMLTextAreaElement>('.edit-option:last-child textarea')?.focus();
+  });
+
+  const save = () => {
+    const next = structuredClone(quiz!);
+    next.questions[index] = { question: text.value, options: options.map(o => [o[0], o[1], o[2]]) };
+    const result = validateQuiz(next);
+    if (result.problems.length) {
+      error.textContent = result.problems.map(p => p.replace(/^Question \d+(, option (\d+))?: /, (_, __, n) => (n ? `Answer ${String.fromCharCode(64 + Number(n))}: ` : ''))).join(' ');
+      return;
+    }
+    const saved = result.quiz!.questions[index]!;
+    void commitQuiz(result.quiz!, `Saved question ${index + 1}.`, { from: questionKey(question), to: questionKey(saved) });
+  };
+
+  const remove = el('button', { type: 'button', className: 'small quiet danger', textContent: 'Delete question', disabled: quiz!.questions.length <= 1 });
+  remove.addEventListener('click', () => {
+    const next = structuredClone(quiz!);
+    next.questions.splice(index, 1);
+    void commitQuiz(next, `Deleted question ${index + 1}. Undo edit brings it back.`);
+  });
+
+  const item = el(
+    'li',
+    { className: 'question editing' },
+    el('div', { className: 'question-head' }, el('span', {}, `Question ${index + 1}`), el('span', { className: 'fine' }, 'Code goes in ```python fences; `backticks` for short code')),
+    text,
+    el('div', { className: 'label' }, 'Answers: click a letter to mark the correct one'),
+    rows,
+    addAnswer,
+    error,
+    editorButtons(save, remove),
+  );
+  wireEditorKeys(item, save);
+  return item;
+}
+
 function revalidate() {
+  editing = null;
   const result = validateQuiz(draft.json);
   quiz = result.quiz;
   problems = result.problems;
@@ -547,6 +851,7 @@ function takeChatQuiz(sent: PanelQuiz | undefined) {
   }
   lastChatQuiz = sent.at;
   void chrome.storage.session.remove(PANEL_KEY);
+  undoStack.length = 0;
   draft.json = sent.json;
   draft.quizName = '';
   $<HTMLTextAreaElement>('json').value = draft.json;
@@ -568,6 +873,7 @@ function followDraft(next: Draft) {
     return;
   }
   draft = next;
+  undoStack.length = 0;
   fillPromptForm();
   $<HTMLTextAreaElement>('json').value = draft.json;
   $<HTMLInputElement>('quizName').value = draft.quizName;
@@ -734,7 +1040,11 @@ async function init() {
   }
   $('sendToChat').addEventListener('click', () => void sendToChat());
   $('foldBuild').addEventListener('click', () => toggleFold('build'));
+  $('editDetails').addEventListener('click', () => startEditing('details'));
+  $('undoEdit').addEventListener('click', () => void undoEdit());
   $('foldPreview').addEventListener('click', () => toggleFold('preview'));
+  setupDeckDrag();
+  $('previewDownload').addEventListener('click', () => $('download').click());
   setupGlassLight();
   if (chrome.tabs) {
     // Follow the tab in front: the button is there only while it is a chat.
@@ -753,6 +1063,7 @@ async function init() {
   json.value = draft.json;
   let validateTimer: number | undefined;
   json.addEventListener('input', () => {
+    undoStack.length = 0; // Typed over: undo would throw that typing away.
     draft.json = json.value;
     persistDraft();
     clearTimeout(validateTimer);

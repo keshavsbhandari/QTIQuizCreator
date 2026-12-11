@@ -176,9 +176,28 @@ function explorer(body: HTMLElement, spec: ExplorerSpec, changed: () => void) {
   };
 }
 
+/** The size a graph is drawn at, in pixels of the box it is in, so its text stays the same size on any screen. */
+function graphSize(width: number, tall: number) {
+  const W = Math.round(Math.min(1100, Math.max(280, width)));
+  return { W, H: Math.round(Math.min(tall, Math.max(220, W * 0.52))) };
+}
+
+/** Calls back with the box's width whenever it changes by more than a few pixels. */
+function onWidth(box: HTMLElement, callback: (width: number) => void) {
+  let last = 0;
+  new ResizeObserver(entries => {
+    const width = entries[0]?.contentRect.width ?? 0;
+    if (width > 0 && Math.abs(width - last) > 6) {
+      last = width;
+      callback(width);
+    }
+  }).observe(box);
+}
+
 function plot(spec: ExplorerSpec, vars: Record<string, number>, redrawers: (() => void)[]): HTMLElement {
   const pl = spec.plot!;
-  const W = 640, H = 330, L = 54, R = 18, T = 14, B = 44;
+  let W = 640, H = 330;
+  const L = 54, R = 18, T = 14, B = 44;
   const xName = pl.x.name ?? 'x';
   const curves = pl.curves.map((c, i) => ({ ...c, f: safeCompile(c.expr), color: `var(--c${(i % 5) + 1})` }));
   const sample = (f: (v: Record<string, number>) => number, x: number) => f({ ...vars, [xName]: x });
@@ -205,7 +224,8 @@ function plot(spec: ExplorerSpec, vars: Record<string, number>, redrawers: (() =
   const clipId = `qqc-clip-${++uid}`;
   const defs = s('defs');
   const clip = s('clipPath', { id: clipId });
-  clip.append(s('rect', { x: L, y: T, width: W - L - R, height: H - T - B }));
+  const clipRect = s('rect', { x: L, y: T, width: W - L - R, height: H - T - B });
+  clip.append(clipRect);
   defs.append(clip);
   const grid = s('g', { class: 'grid' });
   const axes = s('g');
@@ -284,6 +304,15 @@ function plot(spec: ExplorerSpec, vars: Record<string, number>, redrawers: (() =
   redrawers.push(drawCurves);
 
   const box = h('div', { className: 'plot' });
+  onWidth(box, width => {
+    ({ W, H } = graphSize(width - 12, 360));
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    clipRect.setAttribute('width', String(W - L - R));
+    clipRect.setAttribute('height', String(H - T - B));
+    hover.setAttribute('y2', String(H - B));
+    drawAxes();
+    drawCurves();
+  });
   const tip = h('div', { className: 'tip', hidden: true });
   svg.addEventListener('pointermove', e => {
     const r = svg.getBoundingClientRect();
@@ -392,12 +421,17 @@ function data(body: HTMLElement, spec: DataSpec, changed: () => void) {
       draw();
     });
     const svgHolder = h('div');
-    const draw = () => {
+    let width = 640;
+    const draw = (quiet = false) => {
       typeButtons.forEach(([t, b]) => b.setAttribute('aria-pressed', String(t === type)));
-      svgHolder.replaceChildren(chart(spec, xCol, yCols, type, numeric));
-      changed();
+      svgHolder.replaceChildren(chart(spec, xCol, yCols, type, numeric, width));
+      if (!quiet) changed();
     };
-    chartBox.append(h('div', { className: 'row' }, seg, h('span', { className: 'grow' }), pick.options.length > 1 ? h('span', { className: 'note', textContent: 'Show ' }) : '', pick.options.length > 1 ? pick : ''), svgHolder);
+    onWidth(chartBox, w => {
+      width = w - 12;
+      draw(true);
+    });
+    chartBox.append(h('div', { className: 'row' }, seg, h('span', { className: 'grow' }), pick.options.length > 1 ? h('label', { className: 'note' }, 'Show ', pick) : ''), svgHolder);
     body.append(chartBox);
     draw();
   }
@@ -406,8 +440,9 @@ function data(body: HTMLElement, spec: DataSpec, changed: () => void) {
   };
 }
 
-function chart(spec: DataSpec, xCol: string, yCols: string[], type: 'bar' | 'line' | 'scatter', numeric: boolean[]): SVGSVGElement {
-  const W = 640, H = 300, L = 54, R = 18, T = 14, B = 52;
+function chart(spec: DataSpec, xCol: string, yCols: string[], type: 'bar' | 'line' | 'scatter', numeric: boolean[], width: number): SVGSVGElement {
+  const { W, H } = graphSize(width, 320);
+  const L = 54, R = 18, T = 14, B = 52;
   const xi = spec.columns.indexOf(xCol);
   const yis = yCols.map(c => spec.columns.indexOf(c)).filter(i => i >= 0);
   const xNumeric = numeric[xi] && type !== 'bar';

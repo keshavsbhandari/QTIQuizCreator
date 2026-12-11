@@ -68,3 +68,12 @@ export function hydrateWidgets(root: ParentNode, options: MountOptions & { onMou
 
 /** The stylesheet that hides what hydrateWidgets hid; put once into each page or shadow root. */
 export const HYDRATE_CSS = `[${HIDDEN_ATTR}]{display:none!important}`;
+
+/** The extension's sandbox page, where this code runs as part of the extension; '' elsewhere (unit tests). */
+export function sandboxUrl(): string {
+  try {
+    return (globalThis as { chrome?: { runtime?: { getURL?: (p: string) => string } } }).chrome?.runtime?.getURL?.('/sandbox.html') ?? '';
+  } catch {
+    return '';
+  }
+}

@@ -343,7 +343,7 @@ export function widgetFallbackHtml(spec: Interactive): string {
     `<div class="qqc-widget" style="border:1px solid #c9c4f5;border-radius:12px;padding:12px 16px;margin:12px 0;background:#f7f6ff;">` +
     `<p style="margin:0 0 4px;font-weight:600;color:#3b2fa8;">&#9881; ${escapeHtml(KIND_WORD[spec.kind])}: ${escapeHtml(title)}</p>` +
     (spec.prompt ? `<p style="margin:0 0 6px;">${escapeHtml(spec.prompt)}</p>` : '') +
-    `<p style="margin:0;font-size:0.88em;color:#555;">This part of the question is interactive. Open the quiz in Chrome with the QTIQuiz Creator extension turned on to use it.</p>` +
+    `<p style="margin:0;font-size:0.88em;color:#555;">This part of the question is interactive. You need the QTIQuiz Creator extension in Chrome (or Edge or Brave) to use it: install it, reload this page, and answer once the part appears here.</p>` +
     `<pre style="margin:8px 0 0;font-size:9px;line-height:1.2;color:#9a98b5;white-space:pre-wrap;word-break:break-all;background:transparent;border:0;padding:0;">${encodeMarker(spec)}</pre>` +
     `</div>`
   );

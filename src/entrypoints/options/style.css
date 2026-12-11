@@ -890,13 +890,15 @@ textarea.grow {
   outline-offset: 2px;
 }
 
-.edit-error {
+.edit-error,
+.interactive-error {
   margin: 0;
   color: var(--bad);
   font-size: 13px;
 }
 
-.edit-error:empty {
+.edit-error:empty,
+.interactive-error:empty {
   display: none;
 }
 
@@ -2997,4 +2999,378 @@ button.delete.armed {
 .orphans.wanted-images {
   border-color: color-mix(in srgb, var(--brand) 24%, transparent);
   background: var(--tint);
+}
+
+/* ==== 0.5 refresh: sleeker question cards, interactive parts, the Canvas tab ==== */
+
+/* What hydrateWidgets hides: the written note for students without the extension. */
+[data-qqc-hidden] {
+  display: none !important;
+}
+
+/* Question cards: a lifted glass tile with an accent rail, the number in a gradient pill. */
+.question {
+  position: relative;
+  padding: 18px 18px 16px 20px;
+  border-radius: 20px;
+  background: linear-gradient(180deg, var(--glass-strong), var(--row));
+  box-shadow: inset 0 1px 0 var(--rim-1), 0 1px 2px rgb(30 30 70 / 0.04), 0 14px 34px -22px var(--deck-shadow);
+  transition: box-shadow 0.25s var(--spring), transform 0.25s var(--spring), border-color 0.2s;
+}
+
+.question::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 18px;
+  bottom: 18px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: linear-gradient(180deg, var(--brand), color-mix(in srgb, var(--brand) 25%, transparent));
+  opacity: 0.55;
+}
+
+.question:hover:not(.editing) {
+  box-shadow: inset 0 1px 0 var(--rim-1), 0 2px 4px rgb(30 30 70 / 0.05), 0 20px 44px -24px var(--deck-shadow);
+}
+
+.question-head > span:first-child {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--brand) 18%, transparent), color-mix(in srgb, var(--brand) 6%, transparent));
+  color: var(--brand);
+  font-size: 11.5px;
+}
+
+.question > .canvas-html {
+  font-size: 15.5px;
+}
+
+.question .katex,
+.try-question .katex {
+  font-size: 1.12em;
+}
+
+.answer {
+  padding: 11px 14px 11px 48px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--sunk) 75%, transparent);
+  border: 1px solid color-mix(in srgb, var(--edge) 60%, transparent);
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.answer:hover {
+  border-color: var(--edge);
+}
+
+.answer::before {
+  top: 10px;
+  width: 26px;
+  height: 26px;
+  box-shadow: 0 1px 2px rgb(30 30 70 / 0.06);
+}
+
+.answer .katex {
+  font-size: 1.2em;
+}
+
+.answer.correct {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--good) 14%, transparent), color-mix(in srgb, var(--good) 5%, transparent));
+}
+
+.answer.correct::before {
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--good) 40%, transparent);
+}
+
+.interactive-tag {
+  margin-left: auto;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, color-mix(in srgb, #e0662f 18%, transparent), color-mix(in srgb, var(--brand) 16%, transparent));
+  color: var(--fg);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.interactive-tag + .open-tag {
+  margin-left: 0;
+}
+
+.interactive-tag::before {
+  content: '⚙ ';
+  color: var(--brand);
+}
+
+qqc-interactive {
+  margin: 10px 0 4px;
+}
+
+/* The interactive part in the question editor. */
+.edit-interactive {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px dashed color-mix(in srgb, var(--brand) 35%, var(--edge));
+  background: color-mix(in srgb, var(--brand) 4%, transparent);
+}
+
+.interactive-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.interactive-label > span {
+  font-weight: 650;
+}
+
+.interactive-pick {
+  max-width: 100%;
+  flex: 1 1 260px;
+}
+
+.interactive-json {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  min-height: 160px;
+  tab-size: 2;
+}
+
+.interactive-live:empty {
+  display: none;
+}
+
+/* Try it: the answer editor in place of a plain box. */
+.try-written {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  min-height: 0;
+}
+
+.try-written-answer .canvas-html > :first-child {
+  margin-top: 0;
+}
+
+/* ---- the Canvas tab ---- */
+
+.canvas-view {
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+.eyebrow {
+  display: inline-block;
+  padding: 3px 11px;
+  border-radius: 999px;
+  background: var(--tint);
+  color: var(--brand);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.canvas-view h2 {
+  margin: 12px 0 6px;
+  font-size: 28px;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  background: linear-gradient(120deg, var(--fg) 30%, var(--brand));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.canvas-view h3 {
+  margin-top: 28px;
+}
+
+.lede {
+  font-size: 15.5px;
+  color: var(--soft);
+  max-width: 760px;
+}
+
+.feature-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin: 18px 0 6px;
+}
+
+.feature {
+  padding: 16px;
+  border-radius: 18px;
+  border: 1px solid var(--edge);
+  background: linear-gradient(180deg, var(--glass-strong), var(--row));
+  box-shadow: inset 0 1px 0 var(--rim-1), 0 12px 30px -22px var(--deck-shadow);
+}
+
+.feature h3 {
+  margin: 10px 0 4px;
+  font-size: 15px;
+}
+
+.feature p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--soft);
+}
+
+.feature-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--brand), color-mix(in srgb, var(--brand) 55%, #e0662f));
+  color: #fff;
+  font-size: 18px;
+  box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--brand) 70%, transparent);
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0 10px;
+}
+
+.switch-row input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--brand);
+}
+
+.canvas-host-form {
+  display: flex;
+  gap: 8px;
+  max-width: 520px;
+}
+
+.canvas-host-form input {
+  flex: 1;
+}
+
+.canvas-hosts {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+  display: grid;
+  gap: 6px;
+  max-width: 640px;
+}
+
+.canvas-hosts li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--sunk);
+}
+
+.canvas-hosts .grow {
+  flex: 1;
+}
+
+.canvas-hosts .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.canvas-hosts .dot.on {
+  background: var(--good);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 20%, transparent);
+}
+
+.seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--sunk);
+  margin: 4px 0 10px;
+}
+
+.seg button {
+  height: 30px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--soft);
+  font-weight: 600;
+  font-size: 13px;
+  box-shadow: none;
+}
+
+.seg button[aria-pressed='true'] {
+  background: var(--glass-strong);
+  color: var(--fg);
+  box-shadow: inset 0 1px 0 var(--rim-1), var(--shadow-lift);
+}
+
+.canvas-demo {
+  display: block;
+  min-height: 200px;
+}
+
+#canvasEditorDemo {
+  display: block;
+  margin-top: 8px;
+}
+
+@media (max-width: 700px) {
+  .canvas-view h2 {
+    font-size: 22px;
+  }
+
+  .question {
+    padding: 14px 12px 12px 14px;
+  }
+}
+
+/* The Canvas tab is one column, not the two of the quiz view. */
+#view-canvas {
+  display: block;
+}
+
+#view-canvas[hidden] {
+  display: none;
+}
+
+.canvas-view h2 {
+  display: block;
+  font-weight: 800;
+  text-transform: none;
+}
+
+.canvas-host-form input {
+  min-width: 0;
+}
+
+.canvas-host-form button {
+  flex: none;
+  width: auto;
+  padding: 0 20px;
+}
+
+.seg {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.seg button {
+  flex: none;
+  width: auto;
 }

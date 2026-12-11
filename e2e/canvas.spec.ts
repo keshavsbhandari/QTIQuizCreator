@@ -5,6 +5,8 @@ import { chromium, expect, test, type BrowserContext, type Frame, type Page } fr
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { INTERACTIVE_TEMPLATES, widgetFallbackHtml } from '../src/lib/widgets/spec';
+import { studentNoticeHtml } from '../src/lib/widgets/notice';
+import type { Quiz } from '../src/lib/types';
 
 const EXT = join(dirname(fileURLToPath(import.meta.url)), '..', '.output', 'chrome-mv3');
 const URL_TAKE = 'https://school.instructure.com/courses/1/quizzes/2/take';
@@ -31,8 +33,13 @@ function takePage(): string {
     `<p>Play with the mixer.</p>${widgetFallbackHtml(INTERACTIVE_TEMPLATES.html).replace(/<div class="qqc-widget"[^>]*>/, '').replace(/<\/div>$/, '')}`,
     `<div class="ic-RichContentEditor"><textarea class="question_input" name="question_3" id="question_3_essay"></textarea></div>`);
   const math = question(4, 'multiple_choice_question', '<p>What is \\(x^2\\) at x = 3?</p><pre>line one\nline two</pre>', '');
+  const quiz: Quiz = { title: 'Launch', description: '', questions: [{ question: 'Q', options: [], answer: '', interactive: INTERACTIVE_TEMPLATES.explorer }] };
+  const notice = studentNoticeHtml(quiz);
+  // The quiz's description, as Canvas shows it above the questions; the second time with the box taken off.
+  const instructions = `<div id="quiz-instructions" class="user_content">${notice}<p>Week 4 check.</p></div>
+<div id="stripped-instructions" class="user_content"><p>Read this first.</p>${notice.replace(/^<div[^>]*>/, '').replace(/<\/div>$/, '')}<p>Good luck.</p></div>`;
   return `<!doctype html><html><head><title>Quiz</title></head><body class="ic-app">
-<div id="application"><form id="submit_quiz_form">${explorer}${code}${page}${math}</form></div>
+<div id="application">${instructions}<form id="submit_quiz_form">${explorer}${code}${page}${math}</form></div>
 <script>
   // Canvas's editor, as far as the bridge uses it.
   window.tinyContent = {};
@@ -94,6 +101,24 @@ test('draws the interactive parts in place of their notes', async () => {
   // Its box was taken off by Canvas: our lines are still hidden.
   await expect(page.locator('#question_3 p', { hasText: 'This part of the question is interactive' })).toBeHidden();
   await expect(page.locator('#question_3 p', { hasText: 'Play with the mixer' })).toBeVisible();
+  await page.close();
+});
+
+test('the notice asking students to turn on the extension becomes a "ready" line', async () => {
+  const page = await open();
+  const first = page.locator('#quiz-instructions');
+  await expect(first.locator('.qqc-ready')).toContainText('QTIQuiz Creator is on');
+  await expect(first.locator('.qqc-notice')).toBeHidden();
+  await expect(first.locator('.qqc-notice')).toBeAttached();
+  await expect(first.getByText('Week 4 check.')).toBeVisible();
+  // Without its box, the notice is found by its first and last lines; the teacher's own lines stay.
+  const second = page.locator('#stripped-instructions');
+  await expect(second.locator('.qqc-ready')).toHaveCount(1);
+  await expect(second.getByText('Before you start')).toBeHidden();
+  await expect(second.locator('ol')).toBeHidden();
+  await expect(second.getByText('This box is from QTIQuiz Creator')).toBeHidden();
+  await expect(second.getByText('Read this first.')).toBeVisible();
+  await expect(second.getByText('Good luck.')).toBeVisible();
   await page.close();
 });
 

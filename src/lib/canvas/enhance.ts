@@ -9,8 +9,8 @@ import katex from 'katex';
 import { createAnswerEditor, type AnswerEditor } from '../editor/answer-editor';
 import { splitMath } from '../math';
 import { hydrateWidgets, HYDRATE_CSS, HIDDEN_ATTR, type Hydrated } from '../widgets/hydrate';
+import { NOTICE_CLASS, NOTICE_END, NOTICE_HEAD } from '../widgets/notice';
 
-export const OFF_KEY = 'qqc:canvas-off';
 export const PLAIN_EDITOR_KEY = 'qqc:canvas-plain-editor';
 const BRIDGE = 'qqc-bridge';
 
@@ -28,10 +28,10 @@ ${HYDRATE_CSS}
 .qqc-editor-host { display: block; margin: 8px 0 4px; }
 .qqc-switch { all: unset; cursor: pointer; font: 500 12px system-ui, sans-serif; color: #5b4bdb; margin: 2px 0 8px; display: inline-block; }
 .qqc-switch:hover { text-decoration: underline; }
+.qqc-ready { margin: 0 0 14px; padding: 10px 14px; border-radius: 10px; border: 1px solid #86efac; background: #f0fdf4; color: #14532d;
+  font: 14px/1.45 system-ui, sans-serif; }
+.qqc-ready span { display: block; margin-top: 2px; font-size: 12px; color: #3f6b4f; }
 `;
-
-/** Is the extension's work on Canvas switched off for this browser? */
-export const isOff = () => localStorage.getItem(OFF_KEY) === '1';
 
 function addPageStyle() {
   if (document.getElementById('qqc-page-style')) return;
@@ -217,8 +217,39 @@ function enhanceEssay(textarea: HTMLTextAreaElement, widgets: Hydrated[]) {
 
 // ---- the page, kept up as Canvas draws more of it ----
 
+/**
+ * The exported quiz asks students to turn on the extension before they start. With it on, that notice
+ * is hidden (not removed: Canvas's editor may copy the page back) and a short line says all is ready.
+ */
+export function markNotices(root: ParentNode) {
+  for (const head of root.querySelectorAll('strong, b')) {
+    if (!head.textContent?.includes(NOTICE_HEAD)) continue;
+    if (head.closest('[contenteditable="true"], .mce-content-body, [data-qqc-hidden]')) continue;
+    let parts: Element[];
+    const box = head.closest(`.${NOTICE_CLASS}`);
+    if (box) {
+      parts = [box];
+    } else {
+      // Canvas dropped the box: the notice is its heading's paragraph and those after it, to its last line.
+      const first = head.closest('p') ?? head;
+      parts = [first];
+      for (let next = first.nextElementSibling; next && parts.length < 8; next = next.nextElementSibling) {
+        parts.push(next);
+        if (next.textContent?.includes(NOTICE_END)) break;
+      }
+      if (!parts.at(-1)?.textContent?.includes(NOTICE_END)) parts = [first];
+    }
+    const ready = document.createElement('div');
+    ready.className = 'qqc-ready';
+    ready.setAttribute('role', 'status');
+    ready.innerHTML = '<strong>✓ QTIQuiz Creator is on.</strong> Interactive parts, equations and the answer editor are ready: you can start the quiz.' +
+      '<span>Students without the extension see a notice asking them to turn it on first.</span>';
+    parts[0]!.before(ready);
+    for (const part of parts) part.setAttribute(HIDDEN_ATTR, '');
+  }
+}
+
 export function enhanceCanvas(options: CanvasOptions) {
-  if (isOff()) return;
   addPageStyle();
   let widgets: Hydrated[] = [];
   // Where Canvas loads MathJax, equations are its to draw; elsewhere (a school that turned it off,
@@ -228,6 +259,7 @@ export function enhanceCanvas(options: CanvasOptions) {
   const run = () => {
     widgets = widgets.filter(w => w.host.isConnected);
     widgets.push(...hydrateWidgets(document, { sandboxUrl: options.sandboxUrl }));
+    markNotices(document);
     addCopyButtons(document);
     if (mathTurn && !mathJaxHere()) drawLeftoverMath(document);
     essayBoxes(document).forEach(t => enhanceEssay(t, widgets));
@@ -241,7 +273,7 @@ export function enhanceCanvas(options: CanvasOptions) {
   new MutationObserver(records => {
     if (queued) return;
     // Our own drawing changes the page too; only what Canvas adds is looked at again.
-    if (records.every(r => (r.target as Element).closest?.('qqc-interactive, .qqc-editor-host, [data-qqc-hidden]'))) return;
+    if (records.every(r => (r.target as Element).closest?.('qqc-interactive, .qqc-editor-host, .qqc-ready, [data-qqc-hidden]'))) return;
     queued = true;
     setTimeout(() => {
       queued = false;

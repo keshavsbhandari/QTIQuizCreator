@@ -15,7 +15,7 @@ export interface KindChoice {
   /** As the document shows it, in lower case; the form starts it with a capital. */
   label: string;
   note: string;
-  group: 'Ideas and words' | 'Numbers and data' | 'Pictures' | 'Code';
+  group: 'Ideas and words' | 'Numbers and data' | 'Pictures' | 'Code' | 'Interactive';
 }
 
 /** Every kind of question, grouped as the menus show them. */
@@ -42,6 +42,10 @@ export const QUESTION_KINDS = [
   { value: 'complete-code', label: 'complete the code', note: 'Fill in the blank', group: 'Code' },
   { value: 'which-code', label: 'which code does this', note: 'Four snippets, one does the task', group: 'Code' },
   { value: 'complexity', label: 'running time', note: 'Big-O of a short snippet', group: 'Code' },
+  { value: 'explore-model', label: 'explore a model (sliders)', note: 'Sliders change a model; students read values and a graph', group: 'Interactive' },
+  { value: 'explore-data', label: 'explore a data set', note: 'A table students sort and chart, then answer from', group: 'Interactive' },
+  { value: 'run-code', label: 'run and change code', note: 'JavaScript students edit and run before answering', group: 'Interactive' },
+  { value: 'simulation', label: 'interactive simulation', note: 'A small HTML and JavaScript page to play with', group: 'Interactive' },
 ] as const satisfies readonly KindChoice[];
 
 export type QuestionKind = (typeof QUESTION_KINDS)[number]['value'];
@@ -95,6 +99,8 @@ export const QUIZ_LANGUAGES = [
 ];
 
 export const CODE_KINDS: QuestionKind[] = ['code-output', 'find-bug', 'complete-code', 'which-code', 'complexity'];
+/** Kinds whose questions carry an "interactive" part, drawn by the extension on Canvas. */
+export const INTERACTIVE_QUESTION_KINDS: QuestionKind[] = ['explore-model', 'explore-data', 'run-code', 'simulation'];
 
 /** The images a quiz gets: as chosen, or what a picture kind needs when "none" was left on. */
 export function imagesFor(fields: Pick<PromptFields, 'images' | 'kinds'>): ImageMode {
@@ -165,6 +171,10 @@ function kindLines(kinds: QuestionKind[], language: string): string[] {
     'complete-code': `Completion questions: show ${lang} code with a blank (____) and ask which option completes it correctly.`,
     'which-code': `Code-writing questions: describe a small task and give short ${lang} snippets as the options; exactly one does the task correctly.`,
     complexity: `Complexity questions: show a short ${lang} snippet and ask for its running time in big-O; work it out before writing the options.`,
+    'explore-model': 'Model questions: give the question an "interactive" explorer (see Interactive parts below) with sliders for the quantities of a formula or model, readouts and, where it helps, a graph; ask something students find by moving the sliders (which setting gives the largest value, what happens as one grows, a value they read off), as a choice or a written answer.',
+    'explore-data': 'Data-set questions: give the question an "interactive" data table (see Interactive parts below) of 6 to 20 rows of realistic, internally consistent values, with a chart; ask what the data shows, a trend, a comparison or an outlier students find by sorting or charting it.',
+    'run-code': 'Run-the-code questions: give the question an "interactive" code runner (see Interactive parts below) with short JavaScript students can change and run; ask what happens when they change it in a stated way, or have them find and explain a behaviour. Trace the code yourself first.',
+    simulation: 'Simulation questions: give the question an "interactive" page (see Interactive parts below): one small self-contained HTML page with inline CSS and JavaScript that simulates the idea (a pendulum, a market, a population, a circuit…) with controls; ask what students observe or conclude from it.',
   };
   const chosen = kinds.length ? kinds : DEFAULT_PROMPT_FIELDS.kinds;
   return chosen.map(kind => `- ${lines[kind]}`);
@@ -177,7 +187,16 @@ export const GUIDES_HEADING = 'Guides (follow each one that applies to a questio
  * How to write code, math, tables and images, for every request to the chat whatever its subject.
  * The math examples are as they read in the text; the JSON doubles each backslash.
  */
-export function buildGuides(codeLanguage = 'python', images: ImageMode = 'none'): string {
+/** How to write an "interactive" part, added to the guides when a quiz asks for one. */
+export const INTERACTIVE_GUIDE = String.raw`- Interactive parts: a question can carry "interactive", one of these objects (students without the extension see a short note instead, so the question must still read sensibly):
+  Explorer: {"kind": "explorer", "title": "…", "prompt": "what to try", "params": [{"name": "v0", "label": "Launch speed", "min": 5, "max": 40, "step": 1, "value": 20, "unit": "m/s"}], "outputs": [{"label": "Range", "expr": "v0^2*sin(2*deg(theta))/9.81", "unit": "m", "digits": 1}], "plot": {"curves": [{"expr": "x*tan(deg(theta)) - 9.81*x^2/(2*(v0*cos(deg(theta)))^2)", "label": "Path"}], "x": {"min": 0, "max": 170, "label": "Distance (m)"}, "y": {"min": 0, "max": 85, "label": "Height (m)"}, "points": [{"x": "…", "y": "…", "label": "Top"}]}}. 1 to 8 params; "expr" is a formula of the param names (and x in a curve) with + - * / ^, parentheses and sin cos tan asin acos atan sqrt abs exp ln log min max round floor ceil deg (degrees to radians) pi e; no other names, no code. Give "y" min and max so the axes stay put while sliders move.
+  Data: {"kind": "data", "title": "…", "prompt": "…", "columns": ["Year", "Sales"], "rows": [[2020, 15.2], [2021, 18.9]], "chart": {"type": "bar" or "line" or "scatter", "x": "Year", "y": ["Sales"]}}; numbers as JSON numbers.
+  Code runner: {"kind": "code", "title": "…", "prompt": "…", "language": "javascript", "code": "console.log(…)"}: JavaScript only, printing with console.log, at most about 30 lines.
+  Page: {"kind": "html", "title": "…", "prompt": "…", "height": 360, "html": "<!doctype html>…"}: one self-contained page with inline <style> and <script>; no outside files, fonts, images or network requests (it runs with no network); at most about 150 lines.
+  The answer to the question must need the interactive part, and the part must not show the answer outright. In the JSON, escape quotes and line breaks inside "code" and "html" (" and 
+).`;
+
+export function buildGuides(codeLanguage = 'python', images: ImageMode = 'none', interactive = false): string {
   const fence = '```';
   const lines = [
     GUIDES_HEADING,
@@ -186,6 +205,9 @@ export function buildGuides(codeLanguage = 'python', images: ImageMode = 'none')
     String.raw`- Several lines of math: one $$ … $$ block, each line ending with \\: \begin{aligned} with & before each = to line them up; \begin{array}{l}, {c} or {r} for lines on the left, centered or on the right; \begin{cases} for a system of equations or a function with conditions, e.g. f(x) = \begin{cases} x^2 & \text{if } x \ge 0 \\ -x & \text{if } x < 0 \end{cases}.`,
     '- Tables: a Markdown table, with a header row, then a |---|---| row, then one row per line.',
   ];
+  if (interactive) {
+    lines.push(INTERACTIVE_GUIDE);
+  }
   if (images !== 'none') {
     lines.push(`- Images: give an image to the questions where seeing one helps (at most about one in three, and every question that needs one), adding "image": {"type": "diagram", "shows": "what it shows"}.${images === 'pictures' ? ' Use "type": "picture" where a photo-like picture helps more; make no picture now, I will ask for each one afterwards.' : ''} After the JSON block, add one ${fence}svg block per diagram, its first line <!-- question N --> (N = the question's number): a viewBox, a width of 600 to 900, a white background, dark lines, labels of at least 16px and a <title>; no scripts, outside images or web fonts. An image never gives the answer away.`);
   }
@@ -196,6 +218,8 @@ const JSON_RULES = [
   'The JSON must parse: straight double quotes, \\" for a double quote inside text, no comments and no trailing commas.',
   'Text is plain sentences: no **bold**, headings, bullet lists, links, citations or source markers such as [1].',
 ];
+
+const INTERACTIVE_RULE = 'A question with an interactive part adds "interactive": {…} beside "question" (see Interactive parts under Guides); it may have options or be open-ended.';
 
 const OPEN_RULE = 'An open-ended question has "answer" (a model answer) in place of "options": {"question": "…", "answer": "…"}.';
 
@@ -305,9 +329,9 @@ ${exampleOptions}
 }
 
 Rules for the JSON:
-${numbered(['Each option is [text, marker, feedback]. The correct option\'s marker is "*"; the others are "".', ...(kinds.includes('open') ? [OPEN_RULE] : []), ...JSON_RULES])}`);
+${numbered(['Each option is [text, marker, feedback]. The correct option\'s marker is "*"; the others are "".', ...(kinds.includes('open') ? [OPEN_RULE] : []), ...(kinds.some(kind => INTERACTIVE_QUESTION_KINDS.includes(kind)) ? [INTERACTIVE_RULE] : []), ...JSON_RULES])}`);
 
-  return { request: parts.join('\n\n'), guides: buildGuides(hasCode ? fields.codeLanguage : 'python', images) };
+  return { request: parts.join('\n\n'), guides: buildGuides(hasCode ? fields.codeLanguage : 'python', images, kinds.some(kind => INTERACTIVE_QUESTION_KINDS.includes(kind))) };
 }
 
 /** The chat sites. ChatGPT and Claude take a prompt in the link; Gemini opens empty, and the prompt is pasted. */
@@ -339,7 +363,7 @@ export function buildRedoPrompt(quiz: Quiz, indexes: number[], note: string, cod
   const current = JSON.stringify(
     { questions: chosen.map(i => {
       const q = quiz.questions[i]!;
-      return { number: i + 1, question: q.question, ...(q.options.length ? { options: q.options } : { answer: q.answer ?? '' }) };
+      return { number: i + 1, question: q.question, ...(q.options.length ? { options: q.options } : { answer: q.answer ?? '' }), ...(q.interactive ? { interactive: q.interactive } : {}) };
     }) },
     null, 2);
   const others = quiz.questions.filter((_, i) => !chosen.includes(i)).map(q => `- ${q.question.split('\n')[0]!.slice(0, 140)}`);
@@ -370,9 +394,9 @@ export function buildRedoPrompt(quiz: Quiz, indexes: number[], note: string, cod
 }
 
 Rules for the JSON:
-${numbered(['Each option is [text, marker, feedback]. The correct option\'s marker is "*"; the others are "".', '"number" is the number of the question it replaces.', ...(chosen.some(i => !quiz.questions[i]!.options.length) ? [`${OPEN_RULE} Keep an open-ended question open-ended.`] : []), ...JSON_RULES])}
+${numbered(['Each option is [text, marker, feedback]. The correct option\'s marker is "*"; the others are "".', '"number" is the number of the question it replaces.', ...(chosen.some(i => !quiz.questions[i]!.options.length) ? [`${OPEN_RULE} Keep an open-ended question open-ended.`] : []), ...(chosen.some(i => quiz.questions[i]!.interactive) ? ['Keep a question\'s "interactive" part (improve it if asked), so the question still needs it.'] : []), ...JSON_RULES])}
 
-${buildGuides(codeLanguage)}`);
+${buildGuides(codeLanguage, 'none', chosen.some(i => quiz.questions[i]!.interactive))}`);
   return parts.join('\n\n');
 }
 

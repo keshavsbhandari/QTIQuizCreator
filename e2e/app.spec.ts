@@ -33,6 +33,8 @@ let extId: string;
 test.beforeAll(async () => {
   context = await chromium.launchPersistentContext('', {
     channel: 'chromium',
+    // A Chromium of your own (e.g. where Playwright's download is not available): PW_CHROMIUM=/path/to/chrome.
+    ...(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {}),
     headless: true,
     acceptDownloads: true,
     // Medium width: the cards stack, so Build and Preview are both open. The deck has its own test.

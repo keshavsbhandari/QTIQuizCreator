@@ -1,5 +1,6 @@
 import { fixLatexDeep, repairJsonBackslashes } from './math';
-import type { ImageRequest, Quiz } from './types';
+import type { ImageRequest, Quiz, QuizQuestion } from './types';
+import { readInteractive } from './widgets/spec';
 
 /** The JSON format the AI is asked for; shown in the prompt and the help. */
 export const QUIZ_FORMAT_EXAMPLE = {
@@ -96,7 +97,7 @@ export function validateQuiz(input: string | unknown): Validation {
     if (noOptions && (typeof q.answer === 'string' || q.type === 'open')) {
       // Open-ended: answered in writing, with a model answer in place of options.
       const image = imageRequest(q.image);
-      quiz.questions.push({ question: q.question, options: [], answer: typeof q.answer === 'string' ? q.answer : '', ...(image ? { image } : {}) });
+      quiz.questions.push({ question: q.question, options: [], answer: typeof q.answer === 'string' ? q.answer : '', ...(image ? { image } : {}), ...interactive(q.interactive, label, problems) });
       return;
     }
     if (!Array.isArray(q.options) || q.options.length < 2) {
@@ -130,10 +131,18 @@ export function validateQuiz(input: string | unknown): Validation {
       problems.push(`${label}: mark exactly 1 correct option with "*" (found ${correct}).`);
     }
     const image = imageRequest(q.image);
-    quiz.questions.push(image ? { question: q.question, options, image } : { question: q.question, options });
+    quiz.questions.push({ question: q.question, options, ...(image ? { image } : {}), ...interactive(q.interactive, label, problems) });
   });
 
   return { quiz: problems.length ? null : quiz, problems };
+}
+
+/** A question's "interactive" part, checked; its problems are the quiz's. */
+function interactive(raw: unknown, label: string, problems: string[]): Pick<QuizQuestion, 'interactive'> {
+  if (raw == null) return {};
+  const read = readInteractive(raw, `${label}, interactive part`);
+  problems.push(...read.problems);
+  return read.spec ? { interactive: read.spec } : {};
 }
 
 /** Open-ended: no options, a written answer graded by hand. */
@@ -163,6 +172,7 @@ export function quizToJson(quiz: Quiz): string {
         question: q.question,
         ...(isOpen(q) ? { answer: q.answer ?? '' } : { options: q.options.map(o => [o[0], o[1], o[2]]) }),
         ...(q.image ? { image: q.image } : {}),
+        ...(q.interactive ? { interactive: q.interactive } : {}),
       })),
     },
     null,

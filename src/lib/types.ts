@@ -1,3 +1,5 @@
+import type { Interactive } from './widgets/spec';
+
 /** One answer choice: [text, "*" if correct else "", feedback]. */
 export type OptionTuple = [text: string, marker: string, feedback: string];
 
@@ -15,6 +17,8 @@ export interface QuizQuestion {
   /** An open-ended question's model answer (or the points a full answer makes); students see it after they submit. */
   answer?: string;
   image?: ImageRequest;
+  /** A part students explore (sliders, data, code, a page), drawn by the extension on Canvas. */
+  interactive?: Interactive;
 }
 
 export interface Quiz {

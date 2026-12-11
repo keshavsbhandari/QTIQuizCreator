@@ -8,6 +8,7 @@ import { isOpen, questionKey, quizToJson, validateQuiz } from './quiz';
 import { equationImageMath, latexMath, type RenderMath } from './math';
 import { formatRichText } from './richtext';
 import type { Quiz, QuizImage, QuizQuestion, RenderCode } from './types';
+import { widgetFallbackHtml } from './widgets/spec';
 
 export interface ExportOptions {
   renderCode: RenderCode;
@@ -120,7 +121,8 @@ export function renderQuestionHtml(
     // Centered under the question: Canvas keeps inline text-align, and the image stays inline so it follows it.
     .map(img => `<p style="text-align:center;"><img src="${escapeHtml(img.src)}" alt="${escapeHtml(img.alt)}" style="max-width:100%;height:auto;"></p>`)
     .join('');
-  return formatRichText(question.question, renderCode, defaultLanguage, renderMath) + pictures;
+  const widget = question.interactive ? widgetFallbackHtml(question.interactive) : '';
+  return formatRichText(question.question, renderCode, defaultLanguage, renderMath) + pictures + widget;
 }
 
 const cdata = (html: string) => `<mattext texttype="text/html"><![CDATA[${html.replace(/]]>/g, ']]]]><![CDATA[>')}]]></mattext>`;

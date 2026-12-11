@@ -282,7 +282,7 @@
           <h2>How it works</h2>
           <ol>
             <li><strong>Write the prompt.</strong> Fill in the quiz details and click <strong>Open in ChatGPT</strong> or <strong>Open in Claude</strong>. The chat opens with the prompt written; attach your course material there. (ChatGPT sends the prompt right away, so it will ask you for the material first.)</li>
-            <li><strong>Paste the quiz.</strong> Paste the JSON it returns. Problems are listed by question so you can fix them or ask the AI again.</li>
+            <li><strong>View the questions.</strong> When the reply arrives, click <strong>View questions</strong> on its code block. The side panel shows the quiz, ready to download. Or copy the reply and paste it in step 2. Problems are listed by question so you can fix them or ask the AI again.</li>
             <li><strong>Check the preview.</strong> Add images to any question and pick how code looks.</li>
             <li><strong>Export.</strong> Download the zip and import it in Canvas under Settings → Import Course Content → QTI .zip file.</li>
           </ol>
@@ -295,6 +295,7 @@
             <li>The zip makes a Classic Quiz. Canvas can migrate it to New Quizzes afterwards.</li>
             <li>Only multiple-choice questions with one correct answer are supported. Math is shown as plain text.</li>
             <li>The extension sends nothing anywhere. The prompt goes to ChatGPT or Claude only when you open it there, as part of the link.</li>
+            <li>On chatgpt.com and claude.ai the extension looks at code blocks in replies, to find quizzes for the <strong>View questions</strong> button. It reads nothing else there and keeps nothing until you click it.</li>
           </ul>
         </div>
       </section>

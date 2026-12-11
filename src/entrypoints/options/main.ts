@@ -3,25 +3,15 @@ import { createCodeRenderer, renderCodeBlock } from '@/lib/code-html';
 import { LANGUAGES } from '@/lib/highlight';
 import { addImage, listImages, removeImage, updateImage } from '@/lib/images';
 import { buildPrompt, chatLink, CHAT_SITES, CODE_KINDS, PRESET_FIELDS, QUIZ_LANGUAGES, splitDifficulty, type ChatSite, type PromptFields, type QuestionKind } from '@/lib/prompt';
-import { buildQtiZip, renderQuestionHtml, toFileName, unattachedImages } from '@/lib/qti';
-import { formatRichText } from '@/lib/richtext';
-import { loadDraft, loadPresets, loadSettings, saveDraft, savePresets, saveSettings, type Draft, type Preset, type Settings } from '@/lib/storage';
-import { CODE_THEMES } from '@/lib/themes';
+import { unattachedImages } from '@/lib/qti';
+import { $, applyPageTheme, downloadQuizZip, el, exportSummary, fillSelect, PAGE_THEME_KEY, questionCard, renderStatusBox, setupCodeThemeSelect, toast } from '@/lib/ui';
+import { INCOMING_KEY, type IncomingQuiz } from '@/lib/chat-quiz';
+import { loadDraft, loadPresets, loadSettings, onSettingsChanged, saveDraft, savePresets, saveSettings, type Draft, type Preset, type Settings } from '@/lib/storage';
 import { questionKey, validateQuiz } from '@/lib/quiz';
 import type { Quiz, QuizImage, RenderCode } from '@/lib/types';
 
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+// ---- page appearance (Auto / Light / Dark) ----
 
-// ---- page appearance (Auto / Light / Dark), kept in localStorage like BetterColab ----
-
-const PAGE_THEME_KEY = 'qtiq:page-theme';
-function applyPageTheme(value: string) {
-  if (value === 'light' || value === 'dark') {
-    document.documentElement.dataset.theme = value;
-  } else {
-    delete document.documentElement.dataset.theme;
-  }
-}
 const pageTheme = localStorage.getItem(PAGE_THEME_KEY) ?? 'auto';
 applyPageTheme(pageTheme);
 
@@ -68,15 +58,6 @@ function persistSettings() {
   void saveSettings(settings);
 }
 
-let toastTimer: number | undefined;
-function toast(message: string) {
-  const el = $('toast');
-  el.textContent = message;
-  el.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (el.hidden = true), 2200);
-}
-
 function imageUrl(image: QuizImage): string {
   let url = objectUrls.get(image.id);
   if (!url) {
@@ -92,12 +73,6 @@ function forgetImageUrl(id: string) {
     URL.revokeObjectURL(url);
     objectUrls.delete(id);
   }
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
-  const node = Object.assign(document.createElement(tag), props) as HTMLElementTagNameMap[K];
-  node.append(...children);
-  return node;
 }
 
 // ---- views ----
@@ -213,27 +188,7 @@ async function openChat(site: ChatSite) {
 // ---- step 2: validation and preview ----
 
 function renderStatus() {
-  const status = $('status');
-  status.className = 'status';
-  status.replaceChildren();
-  if (!draft.json.trim()) {
-    return;
-  }
-  if (quiz) {
-    status.classList.add('ok');
-    const n = quiz.questions.length;
-    status.textContent = `Ready: “${quiz.title}”, ${n} question${n === 1 ? '' : 's'}.`;
-    return;
-  }
-  status.classList.add('bad');
-  const shown = problems.slice(0, 8);
-  status.append(
-    el('strong', {}, problems.length === 1 ? 'Fix this before exporting:' : `Fix these ${problems.length} problems before exporting:`),
-    el('ul', {}, ...shown.map(p => el('li', {}, p))),
-  );
-  if (problems.length > shown.length) {
-    status.append(el('div', {}, `…and ${problems.length - shown.length} more.`));
-  }
+  renderStatusBox($('status'), !!draft.json.trim(), quiz, problems);
 }
 
 function imageCard(image: QuizImage): HTMLElement {
@@ -294,26 +249,7 @@ function renderPreview() {
     const key = questionKey(question);
     const attached = images.filter(image => image.questionKey === key);
 
-    const body = el('div', { className: 'canvas-html' });
-    // The same HTML the export writes, except images point at local copies.
-    body.innerHTML = renderQuestionHtml(question, render, language, attached.map(image => ({ src: imageUrl(image), alt: image.alt })));
-
-    const answers = el('ul', { className: 'answers' });
-    for (const [text, marker, feedback] of question.options) {
-      const item = el('li', { className: marker === '*' ? 'answer correct' : 'answer' });
-      const content = el('div', { className: 'canvas-html' });
-      content.innerHTML = formatRichText(text, render, language);
-      item.append(content);
-      if (feedback.trim()) {
-        const fb = el('div', { className: 'feedback canvas-html' });
-        fb.innerHTML = formatRichText(feedback, render, language);
-        item.append(fb);
-      }
-      if (marker === '*') {
-        item.setAttribute('aria-label', 'Correct answer');
-      }
-      answers.append(item);
-    }
+    const { item, head } = questionCard(question, index, render, language, attached.map(image => ({ src: imageUrl(image), alt: image.alt })));
 
     const add = el('button', { type: 'button', className: 'small', textContent: 'Add image' });
     add.dataset.question = String(index + 1);
@@ -322,12 +258,11 @@ function renderPreview() {
       $<HTMLInputElement>('imageFile').click();
     });
 
-    list.append(el('li', { className: 'question' },
-      el('div', { className: 'question-head' }, el('span', {}, `Question ${index + 1}`), add),
-      body,
-      ...(attached.length ? [el('div', { className: 'images' }, ...attached.map(imageCard))] : []),
-      answers,
-    ));
+    head.append(add);
+    if (attached.length) {
+      head.after(el('div', { className: 'images' }, ...attached.map(imageCard)));
+    }
+    list.append(item);
   });
 }
 
@@ -370,11 +305,9 @@ function updateExportNote() {
     note.textContent = draft.json.trim() ? 'Fix the problems in step 2 to export.' : '';
     return;
   }
-  const total = quiz.questions.length * settings.pointsPerQuestion;
   const keys = new Set(quiz.questions.map(questionKey));
   const imageCount = images.filter(image => keys.has(image.questionKey)).length;
-  note.textContent = `${toFileName(exportName())}.zip · ${quiz.questions.length} questions · ${total} points` +
-    (imageCount ? ` · ${imageCount} image${imageCount === 1 ? '' : 's'}` : '');
+  note.textContent = exportSummary(quiz, exportName(), settings.pointsPerQuestion, imageCount);
 }
 
 async function download() {
@@ -384,20 +317,7 @@ async function download() {
   const button = $<HTMLButtonElement>('download');
   button.disabled = true;
   try {
-    const bytes = await buildQtiZip(quiz, exportName(), {
-      renderCode: renderer(),
-      defaultLanguage: settings.defaultLanguage,
-      pointsPerQuestion: settings.pointsPerQuestion,
-      allowedAttempts: settings.allowedAttempts,
-      shuffleAnswers: settings.shuffleAnswers,
-      images,
-    });
-    const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
-    const link = el('a', { href: url, download: `${toFileName(exportName())}.zip` });
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    await downloadQuizZip(quiz, exportName(), settings, renderer(), images);
     toast('Zip downloaded. Import it in Canvas.');
   } catch (error) {
     toast(`Could not make the zip: ${(error as Error).message}`);
@@ -449,19 +369,44 @@ async function copySnippet(asSource: boolean) {
   }
 }
 
+// ---- quizzes from the side panel, and settings it changed ----
+
+/** "Open in editor" in the side panel hands its quiz over here. */
+function takeIncoming(incoming: IncomingQuiz | undefined) {
+  if (!incoming || typeof incoming.json !== 'string') {
+    return;
+  }
+  void chrome.storage.local.remove(INCOMING_KEY);
+  draft.json = incoming.json;
+  draft.quizName = '';
+  $<HTMLTextAreaElement>('json').value = draft.json;
+  $<HTMLInputElement>('quizName').value = '';
+  persistDraft();
+  flushDraft();
+  revalidate();
+  showView('quiz');
+  $('h-paste').scrollIntoView({ block: 'start' });
+  toast('Quiz loaded from the side panel.');
+}
+
+function followSettings(next: Settings) {
+  if (JSON.stringify(next) === JSON.stringify(settings)) {
+    return;
+  }
+  settings = next;
+  syncCodeControls();
+  $<HTMLSelectElement>('fontSize').value = String(settings.fontSize);
+  $<HTMLSelectElement>('defaultLanguage').value = settings.defaultLanguage;
+  $<HTMLInputElement>('pointsPerQuestion').value = String(settings.pointsPerQuestion);
+  $<HTMLSelectElement>('allowedAttempts').value = String(settings.allowedAttempts);
+  $<HTMLInputElement>('shuffleAnswers').checked = settings.shuffleAnswers;
+  renderThemeSample();
+  renderPreview();
+  renderSnippet();
+  updateExportNote();
+}
+
 // ---- wiring ----
-
-function fillSelect(select: HTMLSelectElement, options: { value: string; label: string }[], value: string) {
-  select.replaceChildren(...options.map(o => el('option', { value: o.value, textContent: o.label })));
-  select.value = value;
-}
-
-function setupCodeThemeSelect(select: HTMLSelectElement) {
-  const group = (label: string, dark: boolean) =>
-    el('optgroup', { label }, ...CODE_THEMES.filter(t => t.dark === dark).map(t => el('option', { value: t.id, textContent: t.label })));
-  select.replaceChildren(group('Light', false), group('Dark', true));
-  select.value = settings.codeTheme;
-}
 
 /** The Quiz and Code snippet tabs each have theme and line-number controls; keep them in step. */
 function syncCodeControls() {
@@ -602,8 +547,8 @@ async function init() {
   });
 
   // code style
-  setupCodeThemeSelect($('codeTheme'));
-  setupCodeThemeSelect($('snippetTheme'));
+  setupCodeThemeSelect($('codeTheme'), settings.codeTheme);
+  setupCodeThemeSelect($('snippetTheme'), settings.codeTheme);
   const languageOptions = LANGUAGES.filter(l => l.id !== 'auto').map(l => ({ value: l.id, label: l.label }));
   fillSelect($('defaultLanguage') as HTMLSelectElement, languageOptions, settings.defaultLanguage);
   fillSelect($('snippetLanguage') as HTMLSelectElement, LANGUAGES.map(l => ({ value: l.id, label: l.label })), draft.snippetLanguage);
@@ -683,6 +628,16 @@ async function init() {
   renderPrompt();
   renderThemeSample();
   revalidate();
+
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+    takeIncoming((await chrome.storage.local.get(INCOMING_KEY))[INCOMING_KEY] as IncomingQuiz | undefined);
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'local' && changes[INCOMING_KEY]?.newValue) {
+        takeIncoming(changes[INCOMING_KEY].newValue as IncomingQuiz);
+      }
+    });
+    onSettingsChanged(followSettings);
+  }
   document.body.dataset.ready = 'true';
 }
 

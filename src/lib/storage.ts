@@ -62,6 +62,19 @@ async function write(key: string, value: object): Promise<void> {
 
 export const loadSettings = () => read(KEYS.settings, DEFAULT_SETTINGS);
 export const saveSettings = (settings: Settings) => write(KEYS.settings, settings);
+
+/** Calls back when another page (the full page or the side panel) saves the settings. */
+export function onSettingsChanged(callback: (settings: Settings) => void) {
+  if (!hasChromeStorage()) {
+    return;
+  }
+  chrome.storage.onChanged.addListener((changes, area) => {
+    const next = changes[KEYS.settings]?.newValue;
+    if (area === 'local' && next && typeof next === 'object') {
+      callback({ ...DEFAULT_SETTINGS, ...next });
+    }
+  });
+}
 const ALLOWED = {
   source: ['files', 'topic', 'text'],
   difficulty: ['recall', 'balanced', 'challenging'],

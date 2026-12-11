@@ -1,0 +1,136 @@
+// Page helpers shared by the full page and the side panel.
+
+import { buildQtiZip, renderQuestionHtml, toFileName } from './qti';
+import { formatRichText } from './richtext';
+import type { Settings } from './storage';
+import { CODE_THEMES } from './themes';
+import type { Quiz, QuizImage, QuizQuestion, RenderCode } from './types';
+
+export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<string, unknown> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
+  const node = Object.assign(document.createElement(tag), props) as HTMLElementTagNameMap[K];
+  node.append(...children);
+  return node;
+}
+
+// ---- page appearance (Auto / Light / Dark), kept in localStorage like BetterColab ----
+
+export const PAGE_THEME_KEY = 'qtiq:page-theme';
+
+export function applyPageTheme(value = localStorage.getItem(PAGE_THEME_KEY) ?? 'auto') {
+  if (value === 'light' || value === 'dark') {
+    document.documentElement.dataset.theme = value;
+  } else {
+    delete document.documentElement.dataset.theme;
+  }
+}
+
+// ---- small UI pieces ----
+
+let toastTimer: number | undefined;
+export function toast(message: string) {
+  const box = $('toast');
+  box.textContent = message;
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => (box.hidden = true), 3200);
+}
+
+export function fillSelect(select: HTMLSelectElement, options: { value: string; label: string }[], value: string) {
+  select.replaceChildren(...options.map(o => el('option', { value: o.value, textContent: o.label })));
+  select.value = value;
+}
+
+export function setupCodeThemeSelect(select: HTMLSelectElement, value: string) {
+  const group = (label: string, dark: boolean) =>
+    el('optgroup', { label }, ...CODE_THEMES.filter(t => t.dark === dark).map(t => el('option', { value: t.id, textContent: t.label })));
+  select.replaceChildren(group('Light', false), group('Dark', true));
+  select.value = value;
+}
+
+/** Fills a status box: ready, or the problems to fix. Empty input clears it. */
+export function renderStatusBox(box: HTMLElement, hasInput: boolean, quiz: Quiz | null, problems: string[]) {
+  box.className = 'status';
+  box.replaceChildren();
+  if (!hasInput) {
+    return;
+  }
+  if (quiz) {
+    box.classList.add('ok');
+    const n = quiz.questions.length;
+    box.textContent = `Ready: “${quiz.title}”, ${n} question${n === 1 ? '' : 's'}.`;
+    return;
+  }
+  box.classList.add('bad');
+  const shown = problems.slice(0, 8);
+  box.append(
+    el('strong', {}, problems.length === 1 ? 'Fix this before exporting:' : `Fix these ${problems.length} problems before exporting:`),
+    el('ul', {}, ...shown.map(p => el('li', {}, p))),
+  );
+  if (problems.length > shown.length) {
+    box.append(el('div', {}, `…and ${problems.length - shown.length} more.`));
+  }
+}
+
+/**
+ * One question as Canvas will show it, with the correct answer marked and the feedback under each
+ * option. `head` is the row with "Question N", where a page can add its own buttons.
+ */
+export function questionCard(
+  question: QuizQuestion,
+  index: number,
+  render: RenderCode,
+  language: string,
+  images: { src: string; alt: string }[] = [],
+): { item: HTMLLIElement; head: HTMLDivElement } {
+  const body = el('div', { className: 'canvas-html' });
+  // The same HTML the export writes, except images point at local copies.
+  body.innerHTML = renderQuestionHtml(question, render, language, images);
+
+  const answers = el('ul', { className: 'answers' });
+  for (const [text, marker, feedback] of question.options) {
+    const item = el('li', { className: marker === '*' ? 'answer correct' : 'answer' });
+    const content = el('div', { className: 'canvas-html' });
+    content.innerHTML = formatRichText(text, render, language);
+    item.append(content);
+    if (feedback.trim()) {
+      const fb = el('div', { className: 'feedback canvas-html' });
+      fb.innerHTML = formatRichText(feedback, render, language);
+      item.append(fb);
+    }
+    if (marker === '*') {
+      item.setAttribute('aria-label', 'Correct answer');
+    }
+    answers.append(item);
+  }
+
+  const head = el('div', { className: 'question-head' }, el('span', {}, `Question ${index + 1}`));
+  const item = el('li', { className: 'question' }, head, body, answers);
+  return { item, head };
+}
+
+/** "name.zip · 5 questions · 5 points · 1 image" */
+export function exportSummary(quiz: Quiz, name: string, pointsPerQuestion: number, imageCount = 0): string {
+  const total = quiz.questions.length * pointsPerQuestion;
+  return `${toFileName(name)}.zip · ${quiz.questions.length} questions · ${total} points` +
+    (imageCount ? ` · ${imageCount} image${imageCount === 1 ? '' : 's'}` : '');
+}
+
+/** Builds the QTI zip and saves it through the browser's download. */
+export async function downloadQuizZip(quiz: Quiz, name: string, settings: Settings, render: RenderCode, images: QuizImage[] = []) {
+  const bytes = await buildQtiZip(quiz, name, {
+    renderCode: render,
+    defaultLanguage: settings.defaultLanguage,
+    pointsPerQuestion: settings.pointsPerQuestion,
+    allowedAttempts: settings.allowedAttempts,
+    shuffleAnswers: settings.shuffleAnswers,
+    images,
+  });
+  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
+  const link = el('a', { href: url, download: `${toFileName(name)}.zip` });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}

@@ -180,7 +180,7 @@ ${grounding}
 - Do not repeat a question or test the same fact twice.${hasCode ? `
 - For code questions, work out what the code really does, line by line, before writing the options. Make sure no wrong option is also true, and that the code runs as shown except for an intended bug.` : ''}`);
 
-  parts.push(`Reply with only the JSON inside one \`\`\`json code block (so the code keeps its indentation when copied), in exactly this format:
+  parts.push(`Reply with only the JSON inside one \`\`\`json code block in the chat itself, not in a canvas or artifact (so the code keeps its indentation when copied), in exactly this format:
 {
   "title": ${JSON.stringify(title)},
   "description": ${JSON.stringify(description)},

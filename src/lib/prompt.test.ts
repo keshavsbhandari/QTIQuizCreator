@@ -154,7 +154,7 @@ it('cleans a broken saved draft', () => {
 });
 
 it('asks for the JSON in a code block, so copied code keeps its indentation', () => {
-  expect(build({})).toContain('Reply with only the JSON inside one ```json code block');
+  expect(build({})).toContain('Reply with only the JSON inside one ```json code block in the chat itself, not in a canvas or artifact');
 });
 
 it('asks the AI to trace code before writing options, only for code questions', () => {

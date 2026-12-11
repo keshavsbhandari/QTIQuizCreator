@@ -8,6 +8,8 @@ import { isOpen, questionKey, quizToJson, validateQuiz } from './quiz';
 import { equationImageMath, latexMath, type RenderMath } from './math';
 import { formatRichText } from './richtext';
 import type { Quiz, QuizImage, QuizQuestion, RenderCode } from './types';
+import { widgetFallbackHtml } from './widgets/spec';
+import { includeNotice, studentNoticeHtml, type StudentNotice } from './widgets/notice';
 
 export interface ExportOptions {
   renderCode: RenderCode;
@@ -23,6 +25,10 @@ export interface ExportOptions {
   setup?: unknown;
   /** Equations as LaTeX for Canvas's MathJax (the default), or as Canvas equation images. */
   equations?: EquationStyle;
+  /** Whether the quiz's description asks students to turn on the extension first (default: when it has interactive parts or written answers). */
+  studentNotice?: StudentNotice;
+  /** Where students get the extension; the Chrome Web Store when empty. */
+  extensionLink?: string;
 }
 
 export type EquationStyle = 'latex' | 'image';
@@ -120,7 +126,8 @@ export function renderQuestionHtml(
     // Centered under the question: Canvas keeps inline text-align, and the image stays inline so it follows it.
     .map(img => `<p style="text-align:center;"><img src="${escapeHtml(img.src)}" alt="${escapeHtml(img.alt)}" style="max-width:100%;height:auto;"></p>`)
     .join('');
-  return formatRichText(question.question, renderCode, defaultLanguage, renderMath) + pictures;
+  const widget = question.interactive ? widgetFallbackHtml(question.interactive) : '';
+  return formatRichText(question.question, renderCode, defaultLanguage, renderMath) + pictures + widget;
 }
 
 const cdata = (html: string) => `<mattext texttype="text/html"><![CDATA[${html.replace(/]]>/g, ']]]]><![CDATA[>')}]]></mattext>`;
@@ -326,9 +333,10 @@ export function buildManifestXML(images: PackagedImage[] = []): string {
 </manifest>`;
 }
 
-export function buildMetaXML(quiz: Quiz, identifier: string, options: Pick<ExportOptions, 'pointsPerQuestion' | 'allowedAttempts' | 'shuffleAnswers'> & { defaultLanguage?: string }): string {
+export function buildMetaXML(quiz: Quiz, identifier: string, options: Pick<ExportOptions, 'pointsPerQuestion' | 'allowedAttempts' | 'shuffleAnswers' | 'studentNotice' | 'extensionLink'> & { defaultLanguage?: string }): string {
   const total = (quiz.questions.length * options.pointsPerQuestion).toFixed(1);
-  const description = quiz.description.trim() ? `<p>${escapeHtml(quiz.description.trim())}</p>` : '';
+  const description = (includeNotice(quiz, options.studentNotice) ? studentNoticeHtml(quiz, options.extensionLink || undefined) : '') +
+    (quiz.description.trim() ? `<p>${escapeHtml(quiz.description.trim())}</p>` : '');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <quiz identifier="${identifier}" xmlns="http://canvas.instructure.com/xsd/cccv1p0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://canvas.instructure.com/xsd/cccv1p0 https://canvas.instructure.com/xsd/cccv1p0.xsd">
   <title>${escapeXml(quiz.title)}</title>

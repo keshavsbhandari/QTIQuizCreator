@@ -33,6 +33,8 @@ let extId: string;
 test.beforeAll(async () => {
   context = await chromium.launchPersistentContext('', {
     channel: 'chromium',
+    // A Chromium of your own (e.g. where Playwright's download is not available): PW_CHROMIUM=/path/to/chrome.
+    ...(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {}),
     headless: true,
     acceptDownloads: true,
     // Medium width: the cards stack, so Build and Preview are both open. The deck has its own test.
@@ -952,7 +954,7 @@ test('kinds of questions come in groups, a picture kind turns images on, and the
   await page.locator('.write-mode button[data-mode="doc"]').click();
   await page.locator('[data-slot="add-kind"]').click();
   const menu = page.locator('.slot-menu');
-  await expect(menu.locator('.slot-group')).toHaveText(['Ideas and words', 'Numbers and data', 'Pictures', 'Code']);
+  await expect(menu.locator('.slot-group')).toHaveText(['Ideas and words', 'Numbers and data', 'Pictures', 'Code', 'Interactive']);
   await menu.getByRole('option', { name: /label a diagram/ }).click();
   await expect(page.locator('[data-slot="images"]')).toHaveText('diagrams where they help');
   const prompt = page.locator('#promptText');
@@ -973,7 +975,7 @@ test('kinds of questions come in groups, a picture kind turns images on, and the
   await expect(guides).not.toContainText('Keep diagrams simple.');
   // The form shows the same kinds, grouped.
   await page.locator('.write-mode button[data-mode="form"]').click();
-  await expect(page.locator('.kind-group-name')).toHaveText(['Ideas and words', 'Numbers and data', 'Pictures', 'Code']);
+  await expect(page.locator('.kind-group-name')).toHaveText(['Ideas and words', 'Numbers and data', 'Pictures', 'Code', 'Interactive']);
   await expect(page.locator('input[name="kind"][value="label-diagram"]')).toBeChecked();
   await expect(page.locator('input[name="images"][value="diagrams"]')).toBeChecked();
   await page.close();

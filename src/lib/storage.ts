@@ -13,6 +13,10 @@ export interface Settings {
   shuffleAnswers: boolean;
   /** How equations go to Canvas: LaTeX for its MathJax, or its equation images. */
   equations: 'latex' | 'image';
+  /** When the quiz asks students to turn on the extension before they start. */
+  studentNotice: 'auto' | 'always' | 'never';
+  /** Where students get the extension; the Chrome Web Store when empty. */
+  extensionLink: string;
 }
 
 export interface Draft extends PromptFields {
@@ -39,6 +43,8 @@ export const DEFAULT_SETTINGS: Settings = {
   allowedAttempts: 1,
   shuffleAnswers: false,
   equations: 'latex',
+  studentNotice: 'auto',
+  extensionLink: '',
 };
 
 export const DEFAULT_DRAFT: Draft = {

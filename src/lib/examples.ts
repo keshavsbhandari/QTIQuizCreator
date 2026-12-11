@@ -20,9 +20,9 @@ export const EXAMPLES: Example[] = [
     // a link, so "Open in" copies it to paste; "Add to" beside the chat is not affected.
     values: {
       ...TEN,
-      numQuestions: '22',
+      numQuestions: '26',
       title: 'Data Science Basics: Every Kind of Question',
-      description: 'A sample quiz with every kind of question, equations, code, a table, diagrams, a picture and written answers',
+      description: 'A sample quiz with every kind of question, equations, code, a table, diagrams, a picture, written answers and interactive parts',
       topic: 'Introductory data science: statistics, Python, tables and charts, and how data is collected and used',
       focus: 'mean and standard deviation; a line through two points; Python loops and lists; reading a table and a chart; sampling and bias',
       difficulty: 'balanced',
@@ -30,7 +30,7 @@ export const EXAMPLES: Example[] = [
       kinds: QUESTION_KINDS.map(k => k.value),
       images: 'pictures',
       codeLanguage: 'python',
-      extra: 'Write exactly one question of each kind above. Use each of these at least once: an equation in a sentence, steps lined up at =, a system of equations, a function with conditions, Python code, a table, two diagrams (a bar chart, a labeled scatter plot) and one picture.',
+      extra: 'Write exactly one question of each kind above. Use each of these at least once: an equation in a sentence, steps lined up at =, a system of equations, a function with conditions, Python code, a table, two diagrams (a bar chart, a labeled scatter plot), one picture, and one interactive part of each kind (an explorer, a data set, a code runner and a page).',
     },
   },
   {

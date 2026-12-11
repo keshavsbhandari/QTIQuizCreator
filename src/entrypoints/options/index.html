@@ -19,6 +19,7 @@
         <button type="button" class="view-tab" data-view="quiz" aria-current="page">Quiz</button>
         <button type="button" class="view-tab" data-view="snippet"><span class="wide-only">Code snippet</span><span class="narrow-only">Code</span></button>
         <button type="button" class="view-tab" data-view="saved">Saved</button>
+        <button type="button" class="view-tab icon-narrow" data-view="canvas" title="Quizzes on Canvas, with the extension on" aria-label="Canvas"><span class="wide-only">Canvas</span><svg class="narrow-only" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 6h6.5M14 6h2.5M3.5 14h2.5M10 14h6.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="12" cy="6" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8" cy="14" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
         <button type="button" class="view-tab icon-narrow" id="tourTab" title="A short tour of how it works" aria-label="Tour"><span class="wide-only">Tour</span><svg class="narrow-only" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m12.8 7.2-1.7 3.9-3.9 1.7 1.7-3.9z" fill="currentColor"/></svg></button>
         <button type="button" class="view-tab icon-narrow" data-view="help" aria-label="Help"><span class="wide-only">Help</span><span class="narrow-only" aria-hidden="true">?</span></button>
         <button type="button" class="view-tab icon-narrow" data-view="support" aria-label="Support"><span class="wide-only">Support</span><span class="narrow-only" aria-hidden="true">♥</span></button>
@@ -270,6 +271,19 @@
               </select>
               <p class="fine">If Canvas shows the LaTeX itself instead of the equations, download again with equation images.</p>
             </div>
+            <div class="field">
+              <label for="studentNotice">Ask students to turn on the extension</label>
+              <select id="studentNotice">
+                <option value="auto">When the quiz has interactive parts or written answers</option>
+                <option value="always">Always</option>
+                <option value="never">Never</option>
+              </select>
+              <p class="fine" id="studentNoticeNote">A notice at the top of the quiz, before students start: interactive parts, the answer editor and some equations need QTIQuiz Creator in their browser. With it on, the notice turns into a green “ready” line.</p>
+            </div>
+            <div class="field" id="extensionLinkField">
+              <label for="extensionLink">Link to the extension for students</label>
+              <input id="extensionLink" type="text" inputmode="url" placeholder="The Chrome Web Store when empty" autocomplete="off" />
+            </div>
             <button type="button" id="download" class="main" disabled>Download QTI .zip</button>
             <p id="exportNote" class="fine"></p>
             <ol class="fine steps-list">
@@ -388,6 +402,57 @@
             <li>Questions are multiple choice with one correct answer, or open-ended (Canvas essay questions, graded by hand).</li>
             <li>The extension sends nothing anywhere. The prompt goes to a chat only when you add it there, or open one with it.</li>
             <li>On chatgpt.com, claude.ai and gemini.google.com the extension looks at code blocks in replies of chats it wrote into, to find quizzes. After you ask there for a picture, it also looks at the pictures in the reply. It reads nothing else there and keeps nothing until the quiz or picture comes to this panel. The first picture request asks Chrome to let it download pictures from where ChatGPT and Gemini keep them.</li>
+          </ul>
+        </div>
+      </section>
+      <section id="view-canvas" class="view" hidden>
+        <div class="help card canvas-view">
+          <span class="eyebrow">On Canvas, with the extension on</span>
+          <h2>Quizzes students can play with</h2>
+          <p class="lede">Canvas takes scripts out of quiz questions, so nothing in them can move. With QTIQuiz Creator on, a question can hold a part students explore before they answer, open-ended answers get a real editor, and code and equations come out right. Everything runs in the browser; nothing is sent anywhere.</p>
+          <div class="feature-grid">
+            <article class="feature">
+              <span class="feature-icon" aria-hidden="true">⚙</span>
+              <h3>Interactive parts</h3>
+              <p>Sliders that drive a model with live values and a graph, a data set to sort and chart, JavaScript to edit and run, or a page of your own. Ask for them under <strong>Kinds of questions → Interactive</strong>, or add one with <strong>Edit</strong>.</p>
+            </article>
+            <article class="feature">
+              <span class="feature-icon" aria-hidden="true">✎</span>
+              <h3>An editor for written answers</h3>
+              <p>Open-ended questions get the editor below in place of Canvas's box: headings, lists, checklists, code, tables and equations, with <kbd>/</kbd> for blocks. It writes into Canvas's own box as students type, so Canvas saves and submits as usual.</p>
+            </article>
+            <article class="feature">
+              <span class="feature-icon" aria-hidden="true">∑</span>
+              <h3>Equations and code, drawn</h3>
+              <p>Equations Canvas leaves as LaTeX are drawn, on quiz pages and the quiz editor alike, and code blocks get a Copy button.</p>
+            </article>
+          </div>
+
+          <h3>Where it works</h3>
+          <label class="switch-row"><input type="checkbox" id="canvasOn" checked /> <span><strong>Work on Canvas pages</strong> · turn off to leave Canvas exactly as it is</span></label>
+          <p>It works on every <code>instructure.com</code> Canvas by itself. If your school's Canvas has an address of its own, add it here; Chrome asks once to let the extension work there.</p>
+          <form id="canvasHostForm" class="canvas-host-form">
+            <input id="canvasHostInput" type="text" placeholder="canvas.yourschool.edu" aria-label="Your school's Canvas address" autocomplete="off" />
+            <button type="submit" class="main">Add</button>
+          </form>
+          <ul id="canvasHosts" class="canvas-hosts"></ul>
+
+          <h3>Try the interactive parts</h3>
+          <p class="fine">As students see them on Canvas. Each is a few lines of JSON in the question; the AI writes them, or <strong>Edit</strong> a question to add or change one.</p>
+          <div class="seg" id="canvasDemoPick" role="group" aria-label="Kind of interactive part"></div>
+          <div id="canvasDemo" class="canvas-demo"></div>
+
+          <h3>Try the answer editor</h3>
+          <p class="fine">Type <kbd>/</kbd> for blocks, <code>$x^2$</code> for an equation, <code>```</code> for code, <code>#</code> for a heading, <code>-</code> for a list.</p>
+          <div id="canvasEditorDemo"></div>
+
+          <h3>Good to know</h3>
+          <ul>
+            <li><strong>Students need the extension</strong> for the interactive parts, the answer editor and the best drawing of equations and code. The exported quiz starts with a notice asking them to install it and reload before they start (see <strong>Ask students to turn on the extension</strong> under Export); with it on, the notice turns into a green “ready” line. Without it they see a short note in place of each part, and Canvas's own answer box, so every question can still be answered, but parts may not look right.</li>
+            <li>Code runners and custom pages run in a sealed frame of the extension: no network, and no way into Canvas, its cookies or the quiz. A loop that never ends is stopped after a few seconds.</li>
+            <li>Formulas in an explorer are read by the extension's own math reader; they cannot run code.</li>
+            <li>The answer editor is for Classic Quizzes (what the export makes). Interactive parts and equations are drawn in New Quizzes too.</li>
+            <li>A student can switch back to Canvas's editor under the answer at any time.</li>
           </ul>
         </div>
       </section>

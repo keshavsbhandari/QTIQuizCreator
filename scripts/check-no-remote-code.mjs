@@ -17,6 +17,9 @@ async function* files(dir) {
   }
 }
 
+// Chrome also refuses to load a script holding a Unicode noncharacter (wxt.config.ts escapes them).
+const NONCHARACTER = /[\uFDD0-\uFDEF\uFFFE\uFFFF]/;
+
 const hits = [];
 for await (const file of files(OUTPUT)) {
   const text = await readFile(file, 'utf8');
@@ -24,9 +27,12 @@ for await (const file of files(OUTPUT)) {
   if (match) {
     hits.push(`${path.relative(OUTPUT, file)}: ${match[0]}`);
   }
+  if (file.endsWith('.js') && NONCHARACTER.test(text)) {
+    hits.push(`${path.relative(OUTPUT, file)}: a Unicode noncharacter, which Chrome will not load`);
+  }
 }
 if (hits.length) {
-  console.error(`Remote code hosts found in the build:\n  ${hits.join('\n  ')}`);
+  console.error(`Problems found in the build:\n  ${hits.join('\n  ')}`);
   process.exit(1);
 }
 console.log('No remote code hosts in .output/chrome-mv3.');

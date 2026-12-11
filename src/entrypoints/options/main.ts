@@ -11,6 +11,7 @@ import { EXAMPLES, exampleFor, exampleKey, exampleName } from '@/lib/examples';
 import { cleanSvg, IMAGE_DONE_KEY, IMAGE_HOSTS, IMAGE_WAIT_KEY, IMAGE_WAIT_MS, svgTitle, type ImageDone, type ImageKind, type PendingImage } from '@/lib/chat-image';
 import { isChatUrl, SITE_NAMES, PANEL_KEY, REDO_KEY, type ChatAnswer, type InsertPromptMessage, type PanelQuiz, type PendingRedo, type PingMessage } from '@/lib/chat-quiz';
 import { openTry } from './try';
+import { renderCanvasView } from './canvas-view';
 import { createConfigDoc, imagesForKind, type ConfigDoc } from './configdoc';
 import { startTour, TOURED_KEY } from './tour';
 import { cleanSetup, DEFAULT_DRAFT, loadDraft, setupOf, loadLibrary, loadPresets, loadSettings, onDraftChanged, onLibraryChanged, onSettingsChanged, saveDraft, saveLibrary, savePresets, saveSettings, withSaved, type Draft, type Preset, type SavedQuiz, type SavedSetup, type Settings } from '@/lib/storage';
@@ -19,6 +20,10 @@ import { EQUATION_TEMPLATES, hasMath, TABLE_TEMPLATE } from '@/lib/math';
 import { typesetMath } from '@/lib/katex-math';
 import { formatRichText } from '@/lib/richtext';
 import type { OptionTuple, Quiz, QuizImage, QuizQuestion, RenderCode } from '@/lib/types';
+import { INTERACTIVE_KINDS, INTERACTIVE_TEMPLATES, readInteractive, type Interactive, type InteractiveKind } from '@/lib/widgets/spec';
+import { mountInteractive, type WidgetHandle } from '@/lib/widgets/mount';
+import { sandboxUrl } from '@/lib/widgets/hydrate';
+import { includeNotice } from '@/lib/widgets/notice';
 
 // ---- page appearance: light by default, or dark ----
 
@@ -123,6 +128,9 @@ function showView(view: string) {
   document.body.dataset.part = view === 'write' ? 'write' : 'quiz';
   if (view === 'snippet') {
     renderSnippet();
+  }
+  if (view === 'canvas') {
+    renderCanvasView();
   }
 }
 
@@ -1329,6 +1337,83 @@ function insertMenu(fallback: HTMLTextAreaElement): HTMLSelectElement {
   return menu;
 }
 
+/**
+ * The interactive part of a question being edited: none, or one made from a starting point and written
+ * as JSON, drawn live underneath as it is typed. `value()` is what to save: the part, none, or an error.
+ */
+function interactiveEditor(start: Interactive | undefined, index: number) {
+  let current: Interactive | undefined = start;
+  const box = el('div', { className: 'edit-interactive' });
+  const json = el('textarea', { className: 'grow code-input interactive-json', rows: 10, spellcheck: false });
+  json.setAttribute('aria-label', `Interactive part of question ${index + 1}, as JSON`);
+  const problems = el('p', { className: 'interactive-error' });
+  const live = el('div', { className: 'interactive-live' });
+  let handle: WidgetHandle | null = null;
+  const draw = (spec: Interactive | undefined) => {
+    handle?.destroy();
+    handle = null;
+    live.hidden = !spec;
+    if (spec) handle = mountInteractive(live, spec, { sandboxUrl: sandboxUrl(), theme: pageTheme() });
+  };
+  let timer: number | undefined;
+  json.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      try {
+        const read = readInteractive(parseQuizJSON(json.value), 'This part');
+        problems.textContent = read.problems.join(' ');
+        if (read.spec) draw(read.spec);
+      } catch (error) {
+        problems.textContent = (error as Error).message;
+      }
+    }, 300);
+  });
+
+  const pick = el('select', { className: 'interactive-pick' });
+  pick.setAttribute('aria-label', 'Add an interactive part');
+  const render = () => {
+    pick.replaceChildren(
+      el('option', { value: '', textContent: current ? 'Start over from…' : 'Add an interactive part…' }),
+      ...INTERACTIVE_KINDS.map(k => el('option', { value: k.kind, textContent: `${k.label}: ${k.note}` })),
+    );
+    pick.value = '';
+    remove.hidden = !current;
+    json.hidden = !current;
+    hint.hidden = !current;
+    json.value = current ? JSON.stringify(current, null, 2) : '';
+    problems.textContent = '';
+    draw(current);
+  };
+  pick.addEventListener('change', () => {
+    const kind = pick.value as InteractiveKind;
+    if (!kind) return;
+    current = structuredClone(INTERACTIVE_TEMPLATES[kind]);
+    render();
+    json.focus();
+  });
+  const remove = el('button', { type: 'button', className: 'small quiet', textContent: 'Remove the interactive part' });
+  remove.addEventListener('click', () => {
+    current = undefined;
+    render();
+  });
+  const hint = el('p', { className: 'fine' }, 'Change the JSON and the part redraws below. Formulas use the slider names, + − × ÷ ^, and sin, sqrt, deg(…)…; code and pages run apart from Canvas, with no network.');
+  box.append(el('div', { className: 'label interactive-label' }, el('span', {}, 'Interactive part'), pick, remove), hint, json, problems, live);
+  render();
+  return {
+    box,
+    /** The part to save, or the problem that stops saving it. */
+    value(): { spec?: Interactive; problem?: string } {
+      if (!current && !json.value.trim()) return {};
+      try {
+        const read = readInteractive(parseQuizJSON(json.value), 'The interactive part');
+        return read.spec ? { spec: read.spec } : { problem: read.problems.join(' ') };
+      } catch (error) {
+        return { problem: `The interactive part: ${(error as Error).message}` };
+      }
+    },
+  };
+}
+
 /** A question opened for editing: its text, its answers (the letter marks the correct one), and feedback. */
 function questionEditor(question: QuizQuestion, index: number): HTMLLIElement {
   const options: OptionTuple[] = structuredClone(question.options);
@@ -1391,12 +1476,21 @@ function questionEditor(question: QuizQuestion, index: number): HTMLLIElement {
     rows.querySelector<HTMLTextAreaElement>('.edit-option:last-child textarea')?.focus();
   });
 
+  const interactive = interactiveEditor(question.interactive, index);
+
   const save = () => {
     const next = structuredClone(quiz!);
+    const part = interactive.value();
+    if (part.problem) {
+      error.textContent = part.problem;
+      return;
+    }
     // Anything else the question carries (an image the chat was asked for) stays.
+    const { interactive: _old, ...rest } = question;
+    const kept = { ...rest, ...(part.spec ? { interactive: part.spec } : {}) };
     next.questions[index] = open
-      ? { ...question, question: text.value, options: [], answer: model.value }
-      : { ...question, question: text.value, options: options.map(o => [o[0], o[1], o[2]]) };
+      ? { ...kept, question: text.value, options: [], answer: model.value }
+      : { ...kept, question: text.value, options: options.map(o => [o[0], o[1], o[2]]) };
     const result = validateQuiz(next);
     if (result.problems.length) {
       error.textContent = result.problems.map(p => p.replace(/^Question \d+(, option (\d+))?: /, (_, __, n) => (n ? `Answer ${String.fromCharCode(64 + Number(n))}: ` : ''))).join(' ');
@@ -1423,6 +1517,7 @@ function questionEditor(question: QuizQuestion, index: number): HTMLLIElement {
     ...(open
       ? [el('div', { className: 'label' }, 'Model answer: what a full answer says. Students see it after they submit; you grade by hand.'), model]
       : [el('div', { className: 'label' }, 'Answers: click a letter to mark the correct one'), rows, addAnswer]),
+    interactive.box,
     error,
     editorButtons(save, remove),
   );
@@ -1730,7 +1825,10 @@ function updateExportNote() {
   $('equationsField').hidden = !quizHasMath(quiz);
   const keys = new Set(quiz.questions.map(questionKey));
   const imageCount = images.filter(image => keys.has(image.questionKey)).length;
-  note.textContent = exportSummary(quiz, exportName(), settings.pointsPerQuestion, imageCount);
+  const asks = includeNotice(quiz, settings.studentNotice);
+  $('extensionLinkField').hidden = settings.studentNotice === 'never';
+  note.textContent = exportSummary(quiz, exportName(), settings.pointsPerQuestion, imageCount) +
+    (asks ? ' · asks students to turn on QTIQuiz Creator before they start' : '');
 }
 
 async function download() {
@@ -1864,6 +1962,8 @@ function followSettings(next: Settings) {
   $<HTMLSelectElement>('allowedAttempts').value = String(settings.allowedAttempts);
   $<HTMLInputElement>('shuffleAnswers').checked = settings.shuffleAnswers;
   $<HTMLSelectElement>('equations').value = settings.equations;
+  $<HTMLSelectElement>('studentNotice').value = settings.studentNotice;
+  $<HTMLInputElement>('extensionLink').value = settings.extensionLink;
   renderThemeSample();
   renderPreview();
   renderSnippet();
@@ -2213,6 +2313,25 @@ async function init() {
   equations.value = settings.equations;
   equations.addEventListener('change', () => {
     settings.equations = equations.value === 'image' ? 'image' : 'latex';
+    persistSettings();
+  });
+  const notice = $<HTMLSelectElement>('studentNotice');
+  notice.value = settings.studentNotice;
+  notice.addEventListener('change', () => {
+    settings.studentNotice = notice.value === 'always' || notice.value === 'never' ? notice.value : 'auto';
+    persistSettings();
+    updateExportNote();
+  });
+  const link = $<HTMLInputElement>('extensionLink');
+  link.value = settings.extensionLink;
+  link.addEventListener('change', () => {
+    const value = link.value.trim();
+    if (value && !/^https:\/\/\S+$/.test(value)) {
+      toast('The link to the extension needs to start with https://');
+      link.value = settings.extensionLink;
+      return;
+    }
+    settings.extensionLink = value;
     persistSettings();
   });
   $('download').addEventListener('click', () => void download());

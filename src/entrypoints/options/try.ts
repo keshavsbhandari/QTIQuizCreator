@@ -11,6 +11,9 @@ import {
 import { renderQuestionHtml } from '@/lib/qti';
 import { formatRichText } from '@/lib/richtext';
 import { typesetMath } from '@/lib/katex-math';
+import { createAnswerEditor } from '@/lib/editor/answer-editor';
+import { hydrateWidgets, sandboxUrl } from '@/lib/widgets/hydrate';
+import { pageTheme } from '@/lib/ui';
 import { findTheme, themeOfKind } from '@/lib/themes';
 import type { Quiz, QuizQuestion, RenderCode } from '@/lib/types';
 import { el } from '@/lib/ui';
@@ -34,8 +37,9 @@ interface QuestionState {
   tried: Set<number>;
   /** Answered for good: nothing more to pick. */
   done: boolean;
-  /** What was written, for an open-ended question. */
+  /** What was written, for an open-ended question: as text, and as the editor's HTML. */
   written: string;
+  writtenHtml: string;
 }
 
 function loadMemory(): TryMemory | null {
@@ -149,6 +153,7 @@ export function openTry(ctx: TryContext) {
     box.innerHTML = html;
     typesetMath(box);
     addCodeControls(box);
+    hydrateWidgets(box, { sandboxUrl: sandboxUrl(), theme: pageTheme() });
     return box;
   }
 
@@ -304,6 +309,7 @@ export function openTry(ctx: TryContext) {
       tried: new Set<number>(),
       done: false,
       written: '',
+      writtenHtml: '',
     }));
     current = 0;
     checks = 0;
@@ -419,11 +425,21 @@ export function openTry(ctx: TryContext) {
   function openBlock(index: number, code: RenderCode): HTMLElement {
     const question = quiz.questions[index]!;
     const state = states[index]!;
-    const box = el('textarea', { className: 'try-written', value: state.written, rows: 4, placeholder: 'Write your answer', disabled: state.done });
-    box.setAttribute('aria-label', `Your answer to question ${index + 1}`);
-    box.addEventListener('input', () => {
-      state.written = box.value;
+    // The answer editor students get on Canvas: headings, lists, code, equations, tables.
+    const box = el('div', { className: 'try-written' });
+    const editor = createAnswerEditor(box, {
+      content: state.writtenHtml,
+      theme: pageTheme(),
+      label: `Your answer to question ${index + 1}`,
+      minHeight: 140,
+      onChange: ed => {
+        state.written = ed.text();
+        state.writtenHtml = ed.isEmpty() ? '' : ed.html();
+      },
     });
+    if (state.done) {
+      editor.tiptap.setEditable(false);
+    }
     const parts: Node[] = [
       el('div', { className: 'question-head' }, el('span', {}, `Question ${index + 1}`), el('span', { className: 'open-tag' }, 'Written answer')),
       rich(renderQuestionHtml(question, code, ctx.language, ctx.images(question))),
@@ -589,7 +605,7 @@ export function openTry(ctx: TryContext) {
           el('div', { className: 'question-head' }, el('span', {}, `Question ${index + 1}`), el('span', { className: 'try-mark' }, 'Written answer')),
           rich(renderQuestionHtml(question, code, ctx.language, ctx.images(question))),
           el('p', { className: 'fine' }, 'Your answer:'),
-          el('p', { className: 'try-written-answer' }, state.written.trim() || 'Not answered'),
+          state.writtenHtml ? el('div', { className: 'try-written-answer' }, rich(state.writtenHtml)) : el('p', { className: 'try-written-answer' }, 'Not answered'),
           el('p', { className: 'fine' }, 'Model answer:'),
           el('div', { className: 'try-feedback good' }, rich(formatRichText(question.answer?.trim() || 'No model answer.', code, ctx.language))),
         );

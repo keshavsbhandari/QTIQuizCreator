@@ -6,6 +6,8 @@ import { formatRichText } from './richtext';
 import type { Settings } from './storage';
 import { CODE_THEMES } from './themes';
 import type { Quiz, QuizImage, QuizQuestion, RenderCode } from './types';
+import { hydrateWidgets, sandboxUrl } from './widgets/hydrate';
+import { INTERACTIVE_KINDS } from './widgets/spec';
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -90,6 +92,8 @@ export function questionCard(
   // The same HTML the export writes, except images point at local copies.
   body.innerHTML = renderQuestionHtml(question, render, language, images);
   typesetMath(body);
+  // The interactive part, live, as students with the extension get it on Canvas.
+  hydrateWidgets(body, { sandboxUrl: sandboxUrl(), theme: pageTheme() });
 
   const answers = el('ul', { className: 'answers' });
   for (const [text, marker, feedback] of question.options) {
@@ -111,6 +115,12 @@ export function questionCard(
   }
 
   const head = el('div', { className: 'question-head' }, el('span', {}, `Question ${index + 1}`));
+  if (question.interactive) {
+    const kind = INTERACTIVE_KINDS.find(k => k.kind === question.interactive!.kind);
+    const tag = el('span', { className: 'interactive-tag', textContent: kind?.label ?? 'Interactive' });
+    tag.title = `${kind?.note ?? ''}. Students with the extension use it live on Canvas; others see a short note.`;
+    head.append(tag);
+  }
   if (!question.options.length) {
     // Open-ended: a written answer, graded by hand; the model answer shows to students after they submit.
     head.append(el('span', { className: 'open-tag' }, 'Written answer'));
@@ -141,6 +151,8 @@ export async function downloadQuizZip(quiz: Quiz, name: string, settings: Settin
     allowedAttempts: settings.allowedAttempts,
     shuffleAnswers: settings.shuffleAnswers,
     equations: settings.equations,
+    studentNotice: settings.studentNotice,
+    extensionLink: settings.extensionLink,
     images,
     setup,
   });

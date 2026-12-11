@@ -7,6 +7,7 @@
 
 import katex from 'katex';
 import { createAnswerEditor, type AnswerEditor } from '../editor/answer-editor';
+import { escapeHtml } from '../html';
 import { splitMath } from '../math';
 import { hydrateWidgets, HYDRATE_CSS, HIDDEN_ATTR, type Hydrated } from '../widgets/hydrate';
 import { setEditLook } from './edit-look';
@@ -251,24 +252,95 @@ function questionTextBoxes(root: ParentNode): HTMLTextAreaElement[] {
 }
 
 /**
- * Puts the answer editor over a question's text, as you would see it: equations drawn, code colored,
- * tables and lists as they are. It writes back to Canvas's editor as you type, so Canvas's own
- * "Update Question" saves it; equations go back as LaTeX text, as the export writes them.
+ * Canvas's smaller editors on a question being edited, each opened by a press and closed with its Done:
+ * the comment on an answer, the three comments on the question, and an answer's text (its pencil).
+ * Canvas makes a new box for each opening (a textarea named editor-toggle-<n>, in a div its editor is
+ * drawn into); only those whose editor is drawn are taken, so ours goes in place of all of it.
  */
-function enhanceQuestionText(textarea: HTMLTextAreaElement) {
-  if (textarea.dataset.qqcQuestion !== undefined) return;
-  textarea.dataset.qqcQuestion = '';
-  const form = textarea.closest('form');
-  // Canvas draws its editor with React into .question_content_mount: ours goes before that, not in it.
-  const canvasBox = textarea.closest<HTMLElement>('.question_content_mount')
-    ?? textarea.closest<HTMLElement>('.rce-wrapper, .ic-RichContentEditor')
-    ?? textarea;
+function toggleBoxes(root: ParentNode): HTMLTextAreaElement[] {
+  return Array.from(root.querySelectorAll<HTMLTextAreaElement>('form.question_form textarea[id^="editor-toggle-"]'))
+    .filter(t => !t.closest('#question_form_template, .question_form_template') && !!t.closest('.ic-RichContentEditor')?.querySelector('.tox-tinymce'));
+}
+
+/** What each of Canvas's smaller editors is for, as its label and the line shown while it is empty. */
+function toggleWords(textarea: HTMLTextAreaElement): { label: string; placeholder: string } {
+  const tools = '  (type / for lists, code, equations and tables)';
+  if (textarea.closest('.answer_comments')) return { label: 'Comment for this answer', placeholder: `What a student who picks this answer reads…${tools}` };
+  if (textarea.closest('.question_correct_comment')) return { label: 'Comment for a right answer', placeholder: `What a student who answers right reads…${tools}` };
+  if (textarea.closest('.question_incorrect_comment')) return { label: 'Comment for a wrong answer', placeholder: `What a student who answers wrong reads…${tools}` };
+  if (textarea.closest('.question_comment')) return { label: 'Comment for any answer', placeholder: `What every student reads after answering…${tools}` };
+  return { label: 'Answer text', placeholder: `The answer as students see it…${tools}` };
+}
+
+/** One of the answer editors writing to a Canvas editor: whether it has typing not written yet, and writing it now. */
+interface Writer { form: HTMLFormElement | null; pending(): boolean; write(): void }
+const writers = new Set<Writer>();
+let holdingSaves = false;
+
+/**
+ * Canvas reads its editor there and then when "Update Question" or Done (or an answer's pencil) is
+ * pressed. Pressed straight after typing, the press is held a moment while what was typed reaches
+ * Canvas's editor, then made again.
+ */
+function holdSavesForTyping() {
+  if (holdingSaves) return;
+  holdingSaves = true;
+  document.addEventListener('submit', e => {
+    const form = e.target as HTMLFormElement;
+    const late = Array.from(writers).filter(w => w.form === form && w.pending());
+    if (!late.length || !form.isConnected) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    late.forEach(w => w.write());
+    const by = (e as SubmitEvent).submitter;
+    setTimeout(() => form.requestSubmit(by && form.contains(by) ? by as HTMLButtonElement : undefined), 60);
+  }, true);
+  document.addEventListener('click', e => {
+    const button = (e.target as Element | null)?.closest?.<HTMLElement>('.edit_html_done, .edit_html');
+    if (!button) return;
+    const late = Array.from(writers).filter(w => w.pending());
+    if (!late.length) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    late.forEach(w => w.write());
+    setTimeout(() => button.click(), 60);
+  }, true);
+}
+
+interface RichPlace {
+  /** Canvas's editor, all of it, which ours goes before and stands in for. */
+  canvasBox: HTMLElement;
+  hostClass: string;
+  label: string;
+  placeholder: string;
+  minHeight: number;
+  /** What to start from when Canvas's editor and its box are both empty. */
+  fallback?: () => string;
+  /** Keeps presses and keys in ours from Canvas's handlers on the box around it. */
+  contain?: boolean;
+  /** Opened by a press, to write in: the cursor goes in. */
+  focus?: boolean;
+}
+
+/**
+ * Puts the answer editor over one of Canvas's editors where a teacher edits a question, as students
+ * would see it: equations drawn, code colored, tables and lists as they are. It writes back to Canvas's
+ * editor as you type, so Canvas's own Done and "Update Question" save it; equations go back as LaTeX
+ * text, as the export writes them. Gives back what takes it away again.
+ */
+function putRichEditor(textarea: HTMLTextAreaElement, place: RichPlace): () => void {
+  const { canvasBox } = place;
   const host = document.createElement('div');
-  host.className = 'qqc-editor-host qqc-question-host';
+  host.className = `qqc-editor-host ${place.hostClass}`;
   const switcher = document.createElement('button');
   switcher.type = 'button';
   switcher.className = 'qqc-switch';
   canvasBox.before(host, switcher);
+  if (place.contain) {
+    // Canvas's comment box takes every press in it as "open me" (and stops what it would do), and Enter
+    // or Space as a press. Ours handles its own, inside it.
+    for (const type of ['click', 'keyup'] as const) host.addEventListener(type, e => e.stopPropagation());
+  }
 
   const plain = () => localStorage.getItem(PLAIN_QUESTION_EDITOR_KEY) === '1';
   const showOurs = (ours: boolean) => {
@@ -280,10 +352,11 @@ function enhanceQuestionText(textarea: HTMLTextAreaElement) {
   let timer: number | undefined;
   let pending = false;
   let editor: AnswerEditor | undefined;
+  let gone = false;
   const write = () => {
     clearTimeout(timer);
     pending = false;
-    if (!editor || host.hasAttribute(HIDDEN_ATTR)) return;
+    if (!editor || gone || host.hasAttribute(HIDDEN_ATTR)) return;
     const html = editor.canvasHtml();
     textarea.value = html;
     setCanvasEditor(textarea.id, html);
@@ -295,28 +368,23 @@ function enhanceQuestionText(textarea: HTMLTextAreaElement) {
     pending = true;
     timer = window.setTimeout(write, 300);
   };
-  // "Update Question" pressed straight after typing: Canvas reads its editor there and then, so the
-  // question is held a moment while what was typed reaches Canvas's editor, then sent on.
-  document.addEventListener('submit', e => {
-    if (!form || e.target !== form || !form.isConnected || !pending) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    write();
-    const by = (e as SubmitEvent).submitter;
-    setTimeout(() => form.requestSubmit(by && form.contains(by) ? by as HTMLButtonElement : undefined), 60);
-  }, true);
+  const writer: Writer = { form: textarea.closest('form'), pending: () => pending, write };
+  writers.add(writer);
+  holdSavesForTyping();
 
   void (async () => {
-    const start = (await getCanvasEditor(textarea.id)) || textarea.value || '';
+    const start = (await getCanvasEditor(textarea.id)) || textarea.value || place.fallback?.() || '';
+    if (gone) return;
     editor = createAnswerEditor(host, {
       content: start,
-      label: 'Question text',
-      placeholder: 'Write the question…  (type / for headings, lists, code, equations and tables)',
-      minHeight: 160,
+      label: place.label,
+      placeholder: place.placeholder,
+      minHeight: place.minHeight,
       mathAsText: true,
       onChange: sync,
     });
     showOurs(!plain());
+    if (place.focus && !plain()) editor.focus();
     switcher.addEventListener('click', async () => {
       const toOurs = host.hasAttribute(HIDDEN_ATTR);
       localStorage.setItem(PLAIN_QUESTION_EDITOR_KEY, toOurs ? '0' : '1');
@@ -330,6 +398,60 @@ function enhanceQuestionText(textarea: HTMLTextAreaElement) {
       showOurs(toOurs);
     });
   })();
+
+  return () => {
+    gone = true;
+    clearTimeout(timer);
+    writers.delete(writer);
+    editor?.destroy();
+    host.remove();
+    switcher.remove();
+    // Canvas puts the same box back the next time it is opened.
+    canvasBox.removeAttribute(HIDDEN_ATTR);
+  };
+}
+
+function enhanceQuestionText(textarea: HTMLTextAreaElement) {
+  if (textarea.dataset.qqcQuestion !== undefined) return;
+  textarea.dataset.qqcQuestion = '';
+  putRichEditor(textarea, {
+    // Canvas draws its editor with React into .question_content_mount: ours goes before that, not in it.
+    canvasBox: textarea.closest<HTMLElement>('.question_content_mount')
+      ?? textarea.closest<HTMLElement>('.rce-wrapper, .ic-RichContentEditor')
+      ?? textarea,
+    hostClass: 'qqc-question-host',
+    label: 'Question text',
+    placeholder: 'Write the question…  (type / for headings, lists, code, equations and tables)',
+    minHeight: 160,
+  });
+}
+
+/** Canvas's smaller editors open now, each with what takes ours away when Canvas closes it. */
+const toggles = new Map<HTMLTextAreaElement, () => void>();
+
+function enhanceToggle(textarea: HTMLTextAreaElement) {
+  if (toggles.has(textarea)) return;
+  const answer = textarea.closest('.answer');
+  const inComment = !!textarea.closest('.comment');
+  toggles.set(textarea, putRichEditor(textarea, {
+    canvasBox: textarea.closest<HTMLElement>('.ic-RichContentEditor')!,
+    hostClass: inComment ? 'qqc-comment-host' : 'qqc-answer-host',
+    ...toggleWords(textarea),
+    minHeight: inComment ? 90 : 70,
+    // An answer's text opened for the first time: Canvas starts its editor from the plain text box.
+    fallback: () => (!inComment && answer ? escapeHtml(answer.querySelector<HTMLInputElement>('input[name="answer_text"]')?.value ?? '') : ''),
+    contain: true,
+    focus: true,
+  }));
+}
+
+/** Done closes Canvas's editor and takes its box away: ours goes with it. */
+function dropClosedToggles() {
+  for (const [textarea, drop] of toggles) {
+    if (textarea.isConnected) continue;
+    drop();
+    toggles.delete(textarea);
+  }
 }
 
 // ---- the page, kept up as Canvas draws more of it ----
@@ -406,6 +528,8 @@ export function enhanceCanvas(options: CanvasOptions) {
     if (mathTurn && !mathJaxHere()) drawLeftoverMath(document);
     essayBoxes(document).forEach(t => enhanceEssay(t, widgets, () => theme, () => code));
     questionTextBoxes(document).forEach(enhanceQuestionText);
+    dropClosedToggles();
+    toggleBoxes(document).forEach(enhanceToggle);
     if (editLook !== null && document.querySelector('.question_holder > form.question_form')) setEditLook(document, editLook);
     look?.refresh();
   };

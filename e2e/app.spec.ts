@@ -37,7 +37,8 @@ test.beforeAll(async () => {
     ...(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {}),
     headless: true,
     acceptDownloads: true,
-    // Medium width: the cards stack, so Build and Preview are both open. The deck has its own test.
+    // Above the side panel's width the cards are a deck: show() brings Build or Preview on top. The
+    // deck has its own test.
     viewport: { width: 960, height: 900 },
     args: [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
   });
@@ -86,6 +87,8 @@ async function show(page: Page, card: 'Build' | 'Preview') {
     await page.click(`#fold${card}`);
   }
   await expect(page.locator(`#panel${card}`)).not.toHaveClass(/\bfolded\b/);
+  // The cards slide; a click before they settle lands on the one moving away.
+  await page.waitForFunction(() => ['panelBuild', 'panelPreview'].every(id => document.getElementById(id)!.getAnimations().length === 0));
 }
 
 async function openApp(): Promise<Page> {
@@ -335,11 +338,14 @@ test('colors code inline, follows the chosen theme and line numbers, and exports
   expect(githubKeyword).not.toBe(monokaiKeyword);
 
   // Line numbers: a gutter with one number per line, multi-line tokens intact.
+  await show(page, 'Build');
   await page.check('#lineNumbers', { force: true });
+  await page.selectOption('#fontSize', '16');
+  // Read back in Preview: under Build, its text is hidden.
+  await show(page, 'Preview');
   const table = firstBody.locator('table');
   await expect(table).toHaveCount(1);
   expect(await table.locator('pre').first().innerText()).toBe('1\n2\n3\n4\n5\n6');
-  await page.selectOption('#fontSize', '16');
   await expect(table.locator('pre').nth(1)).toHaveAttribute('style', /font-size:16px/);
 
   // Attach an image to question 1 and describe it.
@@ -354,6 +360,7 @@ test('colors code inline, follows the chosen theme and line numbers, and exports
   await expect(questions.nth(0).locator('.canvas-html img')).toHaveCount(1);
 
   // Export settings, then download.
+  await show(page, 'Build');
   await page.fill('#quizName', 'week3: loops');
   await page.fill('#pointsPerQuestion', '2');
   await page.locator('#pointsPerQuestion').press('Tab');
@@ -488,13 +495,18 @@ test('wide, the cards are a deck: Preview slides over Build, leaving only its st
   await expect(preview).not.toHaveClass(folded);
   await expect(build).toHaveClass(folded);
 
-  // Narrower: the cards stack and fold in place, never both.
-  await page.setViewportSize({ width: 900, height: 860 });
+  // Narrower, down to the side panel's width, it stays a deck: Preview is never pushed under Build,
+  // and nothing on the page scrolls sideways.
+  for (const width of [900, 720]) {
+    await page.setViewportSize({ width, height: 860 });
+    await expect(preview).toHaveClass(/\bdeck-front\b/);
+    await expect(preview).not.toHaveClass(folded);
+    await expect(build).toHaveClass(folded);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
   await page.click('#foldBuild');
-  await expect(build).toHaveClass(folded);
-  await page.click('#foldPreview');
-  await expect(preview).toHaveClass(folded);
   await expect(build).not.toHaveClass(folded);
+  await expect(preview).toHaveClass(folded);
   await page.close();
 });
 
@@ -655,6 +667,7 @@ test('step 2: the answer is pasted onto a zone; the JSON is tucked away', async 
   await expect(page.locator('#status')).toContainText('Ready');
   // The button reads the clipboard.
   await page.evaluate(text => navigator.clipboard.writeText(text), JSON.stringify({ ...QUIZ, title: 'From the clipboard' }));
+  await show(page, 'Build');
   await page.getByRole('button', { name: "Paste the AI's answer" }).click();
   await expect(page.locator('#status')).toContainText('From the clipboard');
   // The JSON is there for those who want it.

@@ -434,12 +434,12 @@ function setupGlassLight() {
 }
 
 // ---- the deck: Build and Preview ----
-// Wide, the cards are a deck: Preview lies over Build, and whichever is not open shows only its
-// title strip. A quiz brings Preview on top; a click on a strip shows or hides its card. Narrower,
-// the cards stack one under the other and fold in place.
+// Above the side panel's width, the cards are a deck: Preview lies over Build, and whichever is not
+// open shows only its title strip. A quiz brings Preview on top; a click on a strip shows or hides its
+// card. In the side panel, the cards stack one under the other and fold in place.
 
 type Card = 'build' | 'preview';
-const wide = window.matchMedia('(min-width: 981px)');
+const wide = window.matchMedia('(min-width: 701px)');
 const panels = (): Record<Card, HTMLElement> => ({ build: $('panelBuild'), preview: $('panelPreview') });
 const strips = (): Record<Card, HTMLElement> => ({ build: $('foldBuild'), preview: $('foldPreview') });
 

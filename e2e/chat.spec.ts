@@ -482,6 +482,10 @@ test('the panel and a tab stay in step', async () => {
   await panel.evaluate(() => {
     document.hasFocus = () => false;
   });
+  // A wide tab is a deck; with a quiz, Build is under Preview.
+  if ((await tab.locator('#panelBuild').getAttribute('class'))?.includes('folded')) {
+    await tab.click('#foldBuild');
+  }
   await tab.fill('#title', 'Shared title');
   await expect(panel.locator('#title')).toHaveValue('Shared title');
 

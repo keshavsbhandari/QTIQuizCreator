@@ -331,12 +331,14 @@ function readModel(site: string, pre: HTMLElement | undefined): string | undefin
       break;
     }
     const picker = document.querySelector<HTMLElement>(selector);
-    // The name people see is in its label ("Open mode picker, currently Auto"); its text can hold other names.
-    const named = picker?.getAttribute('aria-label')?.match(/currently[:,]?\s+(.+?)\.?$/i)?.[1];
-    model = modelLabel(named ?? (picker?.innerText || picker?.textContent), site);
+    // What it shows ("Hydrogen"; "Opus 5.5" over "Medium"), else its label ("…, currently Auto", "Model: Opus 5.5").
+    const named = picker?.getAttribute('aria-label')?.match(/(?:currently[:,]?|^Model:)\s+(.+?)\.?$/i)?.[1];
+    model = modelLabel(picker?.innerText?.trim() || named || picker?.textContent, site);
   }
   const mode = (where.modes ?? []).map(selector => document.querySelector<HTMLElement>(selector)).find(Boolean);
-  const modeName = mode ? modelLabel(mode.getAttribute('aria-label') ?? mode.innerText, site) : undefined;
+  const pressed = mode ? (mode.innerText.trim() || mode.getAttribute('aria-label') || '') : '';
+  // ChatGPT's switch says "Think": the mode is thinking.
+  const modeName = modelLabel(/^think$/i.test(pressed) ? 'Thinking' : pressed, site);
   return model && modeName && !model.includes(modeName) ? `${model} · ${modeName}` : (model ?? modeName);
 }
 

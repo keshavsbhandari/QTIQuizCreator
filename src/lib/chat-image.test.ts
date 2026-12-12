@@ -29,7 +29,7 @@ it('asks for a picture or a diagram with the question for context, ending where 
   expect(picture).toContain('without giving away the answer');
   expect(picture.endsWith('What the picture should show: ')).toBe(true);
   const diagram = buildImagePrompt(quiz, 0, 'diagram');
-  expect(diagram).toContain('```svg code block');
+  expect(diagram).toContain('```xml code block');
   expect(diagram.endsWith('What the diagram should show: ')).toBe(true);
 });
 

@@ -19,7 +19,7 @@ export interface ViewQuizMessage {
   model?: string;
 }
 
-/** A diagram from a quiz reply: one ```svg block whose first line is <!-- question N -->. */
+/** A diagram from a quiz reply: one code block of SVG (asked for as ```xml) whose first line is <!-- question N -->. */
 export interface QuizDiagram {
   number: number;
   svg: string;
@@ -163,14 +163,15 @@ export const MODEL_SELECTORS: Record<string, { reply?: string; attribute?: strin
     reply: '[data-message-model-slug]',
     attribute: 'data-message-model-slug',
     picker: ['[data-testid="model-switcher-dropdown-button"]', 'button[aria-label^="Model selector"]'],
+    // The composer's Think switch (a free account shows no model at all, only this).
+    modes: ['form button[aria-pressed="true"]'],
   },
   Gemini: {
     picker: ['button[aria-label^="Open mode picker"]', '[data-test-id="bard-mode-menu-button"]', 'button.gds-mode-switch-button', '.input-area-switch-label', '[data-test-id="logo-pill-label-container"]'],
   },
   Claude: {
-    picker: ['[data-testid="model-selector-dropdown"]', 'button[aria-label^="Model"]'],
-    // Turned on, the extended-thinking toggle is a mode of its own.
-    modes: ['button[aria-pressed="true"][aria-label*="xtended thinking"]', 'button[aria-checked="true"][aria-label*="xtended thinking"]'],
+    // Its picker shows the model and its effort on two lines: "Opus 5.5" / "Medium".
+    picker: ['[data-testid="model-selector-dropdown"]', 'button[aria-label^="Model:"]'],
   },
 };
 
@@ -181,7 +182,8 @@ const capital = (word: string) => word ? word[0]!.toUpperCase() + word.slice(1) 
  * "o3-pro" "o3 Pro", a picker's "ChatGPT 5 Thinking" "GPT-5 Thinking". Undefined when there is none.
  */
 export function modelLabel(raw: string | null | undefined, site: string): string | undefined {
-  const text = (raw ?? '').split(/\r?\n/).map(line => line.trim()).find(Boolean) ?? '';
+  // A picker's lines are the model and its mode ("Opus 5.5" / "Medium"): one tag, "Opus 5.5 · Medium".
+  const text = (raw ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, 2).join(' · ');
   if (!text) {
     return undefined;
   }

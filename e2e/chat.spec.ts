@@ -524,7 +524,7 @@ test('Add image: a diagram from the chat lands on that question only, and a newe
   await expect(panel.locator('#toast')).toContainText('it will appear on question 2');
   await expect(panel.locator('#questions > li').nth(1)).toContainText('Waiting for the diagram');
   const typed = await chat.locator('#composer').innerText();
-  expect(typed).toContain('```svg');
+  expect(typed).toContain('```xml');
   expect(typed).toContain('What stops a recursive function?');
   expect(typed).toContain('- A base case');
   expect(typed.trimEnd().endsWith('What the diagram should show:')).toBe(true);

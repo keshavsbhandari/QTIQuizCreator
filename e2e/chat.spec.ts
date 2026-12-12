@@ -741,6 +741,43 @@ test('Gemini: a picture only the page can read, under the chat\'s own layer, dra
   await panel.close();
 });
 
+test('Gemini: a diagram it draws in a frame of its own, with no code on the page, comes back to the question', async () => {
+  await worker.evaluate(() => chrome.storage.local.remove('qtiq:draft'));
+  await sendFromChat(QUIZ_JSON, 'Gemini', Date.now());
+  const panel = await openApp();
+  const questions = panel.locator('#questions > li');
+  await expect(questions).toHaveCount(2);
+  const chat = await context.newPage();
+  await chat.goto('https://gemini.google.com/app');
+  await expect(panel.locator('#sendToChat')).toHaveText('Add to Gemini');
+  await panel.locator('[data-question="2"]').click();
+  await panel.locator('.image-choices button', { hasText: 'Draw a diagram in Gemini' }).click();
+  await expect(panel.locator('#toast')).toContainText('it will appear on question 2');
+  await expect(questions.nth(1)).toContainText('Waiting for the diagram');
+
+  // As Gemini shows an SVG reply: a script in a sealed frame draws it a moment later.
+  await chat.evaluate(() => {
+    const frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.style.cssText = 'width:700px;height:400px;border:0';
+    frame.srcdoc = '<!doctype html><body><div id="app-root"></div><script>setTimeout(function () {'
+      + 'document.getElementById("app-root").innerHTML = \'<svg viewBox="0 0 640 360" width="640" height="360"><title>A cart pushed along a track</title><rect width="640" height="360" fill="#fff"/></svg>\';'
+      + '}, 300);</' + 'script></body>';
+    const block = document.createElement('svg-code-block');
+    block.append(frame);
+    const reply = document.createElement('model-response');
+    reply.append(block);
+    document.getElementById('thread')!.append(reply);
+  });
+  const images = questions.nth(1).locator('.image');
+  await expect(images.locator('input')).toHaveValue('A cart pushed along a track', { timeout: 10000 });
+  await expect(images).toHaveCount(1);
+  await expect(panel.locator('#toast')).toContainText('Added the diagram from Gemini to question 2');
+  await expect(chat.locator('qtiq-quiz-buttons [data-qtiq="add-image"]')).toHaveText('✓ Added to question 2');
+  await chat.close();
+  await panel.close();
+});
+
 test('beside a chat there is one button; the content script put in again does not run twice', async () => {
   await worker.evaluate(() => chrome.storage.local.remove('qtiq:draft'));
   const panel = await openApp();

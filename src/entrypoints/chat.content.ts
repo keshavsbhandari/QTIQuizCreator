@@ -1,4 +1,4 @@
-import { DRAG_TYPE, svgIn, type ChatImageAnswer, type ChatImageMessage, type DraggedImage, type ImageKind, type PanelOpenMessage, type ReadPictureAnswer, type ReadPictureMessage } from '@/lib/chat-image';
+import { DRAG_TYPE, FRAME_DIAGRAM, svgIn, type ChatImageAnswer, type ChatImageMessage, type DraggedImage, type ImageKind, type PanelOpenMessage, type ReadPictureAnswer, type ReadPictureMessage } from '@/lib/chat-image';
 import { diagramNumber, MODEL_SELECTORS, modelLabel, quizInText, SITE_NAMES, USER_SELECTOR, type ChatAnswer, type FoundQuiz, type InsertPromptMessage, type PingMessage, type ViewQuizMessage } from '@/lib/chat-quiz';
 
 // On ChatGPT, Claude and Gemini: the side panel puts its prompt in this page's message box, and the
@@ -373,6 +373,8 @@ class QuizButtons {
   private readAhead = new WeakMap<HTMLImageElement, { src: string; data: string | null }>();
   private panelOpen = { open: false, checked: 0 };
   private imageTimer: number | undefined;
+  /** Gemini draws an SVG block in a frame and keeps no code on the page: what each frame says it drew. */
+  private frameDiagrams = new Map<HTMLElement, string>();
 
   constructor(private site: string) {}
 
@@ -381,7 +383,7 @@ class QuizButtons {
     // Quizzes already on the page stay without buttons, as after a quiz request.
     this.before ??= new Set(this.blocks.keys());
     this.markOurs();
-    const before = new Set<Element>([...document.querySelectorAll('img'), ...this.blocks.keys()]);
+    const before = new Set<Element>([...document.querySelectorAll('img, svg-code-block'), ...this.blocks.keys()]);
     this.imageWait = { kind, label, before, until: Date.now() + 30 * 60_000, lastSent: '' };
     for (const target of this.targets.values()) {
       target.button.remove();
@@ -726,7 +728,9 @@ class QuizButtons {
   private diagramBlocks(quizPre: HTMLElement): { number: number; svg: string; block: Block }[] {
     const found: { number: number; svg: string; block: Block }[] = [];
     let after = false;
-    for (const [pre, block] of this.blocks) {
+    // In page order: a Gemini frame may say what it drew after later blocks were seen.
+    const ordered = [...this.blocks].sort(([a], [b]) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    for (const [pre, block] of ordered) {
       if (pre === quizPre) {
         after = true;
         continue;
@@ -776,6 +780,20 @@ class QuizButtons {
     document.documentElement.append(host);
 
     new MutationObserver(() => this.scheduleScan()).observe(document.body, { childList: true, subtree: true, characterData: true });
+    // Gemini's drawing frames say what they drew (gemini-frame.content.ts): each counts as an SVG code block.
+    addEventListener('message', event => {
+      const data = event.data as { type?: unknown; svg?: unknown } | null;
+      if (data?.type !== FRAME_DIAGRAM || typeof data.svg !== 'string' || data.svg.length > 2_000_000 || !svgIn(data.svg)) {
+        return;
+      }
+      const frame = [...document.querySelectorAll('iframe')].find(f => f.contentWindow === event.source);
+      const host = frame?.closest<HTMLElement>('svg-code-block') ?? frame;
+      if (!host || host.closest(USER_SELECTOR) || host.closest('[contenteditable="true"], form')) {
+        return;
+      }
+      this.frameDiagrams.set(host, data.svg);
+      this.scheduleScan();
+    });
     // The chat scrolls inside its own element, so listen in the capture phase.
     addEventListener('scroll', () => this.schedulePosition(), { capture: true, passive: true });
     addEventListener('resize', () => this.schedulePosition(), { passive: true });
@@ -814,13 +832,25 @@ class QuizButtons {
     this.lastScan = Date.now();
     this.followPath();
     const seen = new Set<HTMLElement>();
+    const code: [HTMLElement, string][] = [];
     for (const pre of document.querySelectorAll<HTMLElement>('pre')) {
       if (pre.closest(USER_SELECTOR) || pre.closest('[contenteditable="true"], form')) {
         continue;
       }
-      seen.add(pre);
       // The code element holds the code alone; the <pre> may also hold the block's header.
-      const text = (pre.querySelector('code') ?? pre).textContent ?? '';
+      code.push([pre, (pre.querySelector('code') ?? pre).textContent ?? '']);
+    }
+    for (const [host, svg] of this.frameDiagrams) {
+      if (host.isConnected) {
+        code.push([host, svg]);
+      } else {
+        this.frameDiagrams.delete(host);
+      }
+    }
+    // In page order, as the quiz's diagrams are looked for after its block.
+    code.sort(([a], [b]) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    for (const [pre, text] of code) {
+      seen.add(pre);
       let block = this.blocks.get(pre);
       if (!block) {
         block = { text: '', found: null, button: null, changed: 0 };

@@ -108,6 +108,12 @@ export function sniffImageType(bytes: Uint8Array): string | null {
 /** What a chat page puts in a drag of its picture or diagram, as JSON (see readDrop). */
 export const DRAG_TYPE = 'application/x-qtiq-image';
 
+/**
+ * From a frame Gemini draws an SVG reply in, to the chat page around it: the diagram it drew, as
+ * `{ type: FRAME_DIAGRAM, svg }` (see gemini-frame.content.ts). Gemini keeps no SVG code on the page.
+ */
+export const FRAME_DIAGRAM = 'qtiq:frame-diagram';
+
 /** A dragged picture or diagram: its SVG, its bytes as a data: URL, or where to fetch it. */
 export interface DraggedImage {
   svg?: string;

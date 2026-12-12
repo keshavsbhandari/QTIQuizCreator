@@ -165,7 +165,7 @@ export const MODEL_SELECTORS: Record<string, { reply?: string; attribute?: strin
     picker: ['[data-testid="model-switcher-dropdown-button"]', 'button[aria-label^="Model selector"]'],
   },
   Gemini: {
-    picker: ['[data-test-id="bard-mode-menu-button"]', 'button.gds-mode-switch-button', '.input-area-switch-label', '[data-test-id="logo-pill-label-container"]'],
+    picker: ['button[aria-label^="Open mode picker"]', '[data-test-id="bard-mode-menu-button"]', 'button.gds-mode-switch-button', '.input-area-switch-label', '[data-test-id="logo-pill-label-container"]'],
   },
   Claude: {
     picker: ['[data-testid="model-selector-dropdown"]', 'button[aria-label^="Model"]'],

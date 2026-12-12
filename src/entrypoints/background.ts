@@ -182,6 +182,9 @@ export default defineBackground(() => {
       openPanel(sender.tab.id);
     }
     const quiz: PanelQuiz = { json: message.json.slice(0, 2_000_000), site: String(message.site ?? ''), at: Date.now(), update: message.update === true };
+    if (typeof message.model === 'string' && message.model.trim()) {
+      quiz.model = message.model.trim().slice(0, 60);
+    }
     if (Array.isArray(message.diagrams)) {
       quiz.diagrams = message.diagrams
         .filter(d => Number.isInteger(d?.number) && typeof d?.svg === 'string' && d.svg.length < 1_000_000)

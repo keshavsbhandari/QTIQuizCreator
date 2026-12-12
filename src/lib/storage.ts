@@ -2,6 +2,7 @@
 // (a plain page during development) they fall back to localStorage.
 import { DEFAULT_PROMPT_FIELDS, QUESTION_KINDS, type PresetValues, type PromptFields } from './prompt';
 import { DEFAULT_THEME_ID } from './themes';
+import type { QuizSource } from './chat-quiz';
 
 export interface Settings {
   codeTheme: string;
@@ -32,6 +33,8 @@ export interface Draft extends PromptFields {
   savedId: string;
   /** False once the teacher said not to keep this quiz in the browser. */
   keep: boolean;
+  /** The chat and model that wrote the quiz, when it came from a chat beside the app. */
+  madeBy?: QuizSource;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -196,6 +199,8 @@ export interface SavedQuiz {
   savedAt: number;
   /** Step 1, the prompt and the export settings, as they were. */
   setup?: SavedSetup;
+  /** The chat and model that wrote it (see Draft). */
+  madeBy?: QuizSource;
 }
 
 const LIBRARY_KEY = 'qtiq:library';

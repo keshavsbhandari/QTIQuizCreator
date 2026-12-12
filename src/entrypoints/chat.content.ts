@@ -1,5 +1,5 @@
 import { DRAG_TYPE, svgIn, type ChatImageAnswer, type ChatImageMessage, type DraggedImage, type ImageKind } from '@/lib/chat-image';
-import { diagramNumber, quizInText, SITE_NAMES, USER_SELECTOR, type ChatAnswer, type FoundQuiz, type InsertPromptMessage, type PingMessage, type ViewQuizMessage } from '@/lib/chat-quiz';
+import { diagramNumber, MODEL_SELECTORS, modelLabel, quizInText, SITE_NAMES, USER_SELECTOR, type ChatAnswer, type FoundQuiz, type InsertPromptMessage, type PingMessage, type ViewQuizMessage } from '@/lib/chat-quiz';
 
 // On ChatGPT, Claude and Gemini: the side panel puts its prompt in this page's message box, and the
 // quiz in the reply that follows goes to the panel by itself. From then on, in that conversation, each
@@ -262,6 +262,29 @@ async function readPicture(img: HTMLImageElement): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * The model that wrote the reply holding this code block, as the page names it: on the reply itself
+ * where the chat says (ChatGPT), else on its model picker, with a mode that is switched on.
+ */
+function readModel(site: string, pre: HTMLElement | undefined): string | undefined {
+  const where = MODEL_SELECTORS[site];
+  if (!where) {
+    return undefined;
+  }
+  const onReply = where.reply && where.attribute ? pre?.closest(where.reply)?.getAttribute(where.attribute) : null;
+  let model = modelLabel(onReply, site);
+  for (const selector of where.picker) {
+    if (model) {
+      break;
+    }
+    const picker = document.querySelector<HTMLElement>(selector);
+    model = modelLabel(picker?.innerText || picker?.textContent, site);
+  }
+  const mode = (where.modes ?? []).map(selector => document.querySelector<HTMLElement>(selector)).find(Boolean);
+  const modeName = mode ? modelLabel(mode.getAttribute('aria-label') ?? mode.innerText, site) : undefined;
+  return model && modeName && !model.includes(modeName) ? `${model} · ${modeName}` : (model ?? modeName);
 }
 
 interface Block {
@@ -565,6 +588,10 @@ class QuizButtons {
   private send(block: Block, auto = false, button?: HTMLButtonElement, pre?: HTMLElement) {
     const message: ViewQuizMessage = { type: 'qtiq:view-quiz', json: block.text, site: this.site, auto, update: !!block.found?.update };
     const quizPre = pre ?? [...this.blocks].find(([, b]) => b === block)?.[0];
+    const model = readModel(this.site, quizPre);
+    if (model) {
+      message.model = model;
+    }
     if (quizPre && block.found?.diagrams && !block.found.update) {
       message.diagrams = this.diagramBlocks(quizPre).map(({ number, svg }) => ({ number, svg }));
     }

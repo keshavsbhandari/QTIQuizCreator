@@ -343,12 +343,16 @@ test('from the panel, the prompt goes into the chat beside it, and the quiz in t
     pre.append(code);
     const reply = document.createElement('div');
     reply.setAttribute('data-chatgpt-assistant-response', '');
+    reply.setAttribute('data-message-model-slug', 'gpt-5-thinking');
     reply.append(pre);
     document.getElementById('thread')!.append(reply);
     code.textContent = full.slice(0, 300);
     setTimeout(() => (code.textContent = full), 600);
   }, QUIZ_JSON);
   await expect(panel.locator('#json')).toHaveValue(QUIZ_JSON, { timeout: 8000 });
+  // Tagged with the chat and the model that wrote it, here and in Saved.
+  await expect(panel.locator('#quizHeadText .made-by')).toHaveText('ChatGPT · GPT-5 Thinking');
+  await expect(panel.locator('#savedList li').first().locator('.made-by')).toHaveText('ChatGPT · GPT-5 Thinking');
   await expect(panel.locator('#questions > li')).toHaveCount(2);
   await expect(panel.locator('#toast')).toContainText('“Recursion” from ChatGPT');
 

@@ -1,4 +1,4 @@
-import { diagramNumber, quizInText } from './chat-quiz';
+import { diagramNumber, modelLabel, quizInText, sourceTag } from './chat-quiz';
 import { buildPrompt, DEFAULT_PROMPT_FIELDS } from './prompt';
 
 const quiz = JSON.stringify({
@@ -50,4 +50,34 @@ it('counts the diagrams a quiz says come with it, and reads the question an SVG 
   expect(diagramNumber('<!-- question 12 -->\n<svg></svg>')).toBe(12);
   expect(diagramNumber('<!--Question 3-->')).toBe(3);
   expect(diagramNumber('<svg></svg>')).toBe(0);
+});
+
+describe('the model tag', () => {
+  it('reads ChatGPT\'s model slugs', () => {
+    expect(modelLabel('gpt-5-thinking', 'ChatGPT')).toBe('GPT-5 Thinking');
+    expect(modelLabel('gpt-4o', 'ChatGPT')).toBe('GPT-4o');
+    expect(modelLabel('gpt-4.1-mini', 'ChatGPT')).toBe('GPT-4.1 Mini');
+    expect(modelLabel('o3-pro', 'ChatGPT')).toBe('o3 Pro');
+  });
+
+  it('reads what a model picker shows, without the chat\'s own name or the rest of its menu', () => {
+    expect(modelLabel('ChatGPT 5 Thinking', 'ChatGPT')).toBe('GPT-5 Thinking');
+    expect(modelLabel('  2.5 Pro\nOur most capable model ', 'Gemini')).toBe('2.5 Pro');
+    expect(modelLabel('Gemini 3 Thinking', 'Gemini')).toBe('3 Thinking');
+    expect(modelLabel('Opus 4.1', 'Claude')).toBe('Opus 4.1');
+    expect(modelLabel('Fast', 'Gemini')).toBe('Fast');
+  });
+
+  it('has nothing to say when the page names no model', () => {
+    expect(modelLabel('', 'Claude')).toBeUndefined();
+    expect(modelLabel(null, 'Claude')).toBeUndefined();
+    expect(modelLabel('ChatGPT', 'ChatGPT')).toBeUndefined();
+    expect(modelLabel('x'.repeat(80), 'Gemini')).toHaveLength(40);
+  });
+
+  it('shows the chat, and the model when known', () => {
+    expect(sourceTag({ site: 'ChatGPT', model: 'GPT-5 Thinking' })).toBe('ChatGPT · GPT-5 Thinking');
+    expect(sourceTag({ site: 'Claude' })).toBe('Claude');
+    expect(sourceTag(undefined)).toBe('');
+  });
 });

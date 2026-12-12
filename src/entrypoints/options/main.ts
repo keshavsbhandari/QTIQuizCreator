@@ -10,7 +10,7 @@ import { showShortcut } from '@/lib/shortcut';
 import { EXAMPLES, exampleFor, exampleKey, exampleName } from '@/lib/examples';
 import { cleanSvg, IMAGE_DONE_KEY, IMAGE_HOSTS, IMAGE_WAIT_KEY, IMAGE_WAIT_MS, mayBeImage, readDrop, svgTitle, type ImageDone, type ImageKind, type PendingImage } from '@/lib/chat-image';
 import { checkPicture, PICTURE_EXTENSION, readPicture } from '@/lib/picture';
-import { CLOSE_PANEL, isChatUrl, SITE_NAMES, PANEL_KEY, REDO_KEY, type ChatAnswer, type InsertPromptMessage, type PanelQuiz, type PendingRedo, type PingMessage } from '@/lib/chat-quiz';
+import { CLOSE_PANEL, isChatUrl, SITE_NAMES, PANEL_KEY, REDO_KEY, sourceTag, type ChatAnswer, type QuizSource, type InsertPromptMessage, type PanelQuiz, type PendingRedo, type PingMessage } from '@/lib/chat-quiz';
 import { openTry } from './try';
 import { renderCanvasView } from './canvas-view';
 import { createConfigDoc, imagesForKind, type ConfigDoc } from './configdoc';
@@ -1406,6 +1406,10 @@ function renderQuizHead() {
       el('h3', { id: 'quizTitle', textContent: quiz.title }),
       el('p', { id: 'quizDescription', className: 'say', textContent: quiz.description, hidden: !quiz.description }),
     );
+    const tag = madeByTag(draft.madeBy);
+    if (tag) {
+      text.append(tag);
+    }
     button.hidden = false;
     return;
   }
@@ -1752,13 +1756,29 @@ async function keepNow() {
   }
   const json = draft.json;
   const setup = setupOf(draft, settings);
-  if (entry && !unrelated && entry.json === json && entry.name === draft.quizName && JSON.stringify(entry.setup) === JSON.stringify(setup)) {
+  if (entry && !unrelated && entry.json === json && entry.name === draft.quizName && JSON.stringify(entry.setup) === JSON.stringify(setup)
+    && JSON.stringify(entry.madeBy) === JSON.stringify(draft.madeBy)) {
     return;
   }
-  library = withSaved(library, { id: draft.savedId, title: quiz.title, questions: quiz.questions.length, json, name: draft.quizName, savedAt: Date.now(), setup });
+  library = withSaved(library, {
+    id: draft.savedId, title: quiz.title, questions: quiz.questions.length, json, name: draft.quizName, savedAt: Date.now(), setup,
+    ...(draft.madeBy ? { madeBy: draft.madeBy } : {}),
+  });
   await saveLibrary(library);
   renderSaved();
   renderSavedNote();
+}
+
+/** A small tag naming the chat and model that wrote a quiz; null for one pasted by hand. */
+function madeByTag(madeBy: QuizSource | undefined): HTMLElement | null {
+  const text = sourceTag(madeBy);
+  if (!text) {
+    return null;
+  }
+  const tag = el('span', { className: 'made-by', textContent: text });
+  tag.dataset.site = madeBy!.site.toLowerCase();
+  tag.title = madeBy!.model ? `Written by ${madeBy!.site}, ${madeBy!.model}` : `Written by ${madeBy!.site} (the model was not shown on the page)`;
+  return tag;
 }
 
 /** Under the quiz: where it is kept, and the way to start a new one. */
@@ -1838,6 +1858,7 @@ async function openQuiz(entry: SavedQuiz) {
   draft.quizName = entry.name;
   draft.savedId = entry.id;
   draft.keep = true;
+  draft.madeBy = entry.madeBy;
   // Everything around it comes back too: step 1, the prompt and the export settings.
   const setup = cleanSetup(entry.setup);
   if (setup) {
@@ -1945,7 +1966,7 @@ function renderSaved() {
     });
     return el('li', { className: current ? 'current' : '' },
       el('div', { className: 'saved-info' },
-        el('strong', {}, entry.title),
+        el('span', { className: 'saved-title' }, el('strong', {}, entry.title), ...[madeByTag(entry.madeBy)].filter(t => !!t)),
         el('span', { className: 'fine' }, `${entry.questions} question${entry.questions === 1 ? '' : 's'} · ${savedDate(entry.savedAt)}${current ? ' · open now' : ''}`)),
       el('div', { className: 'saved-buttons' }, open, download, remove));
   }));
@@ -2078,6 +2099,7 @@ function takeChatQuiz(sent: PanelQuiz | undefined) {
   draft.keep = true;
   draft.json = sent.json;
   draft.quizName = '';
+  draft.madeBy = sent.site ? { site: sent.site, ...(sent.model ? { model: sent.model } : {}) } : undefined;
   $<HTMLTextAreaElement>('json').value = draft.json;
   $<HTMLInputElement>('quizName').value = '';
   persistDraft();
@@ -2359,6 +2381,8 @@ async function init() {
       return;
     }
     const box = $<HTMLTextAreaElement>('json');
+    // Pasted by hand: which chat or model wrote it is not known.
+    draft.madeBy = undefined;
     box.value = text;
     box.dispatchEvent(new Event('input'));
   };

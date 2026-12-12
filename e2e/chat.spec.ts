@@ -1,6 +1,6 @@
 // "View questions" on ChatGPT and Claude replies, and the side panel it opens. The chat sites are
 // stub pages served at their real addresses, so the content script runs as it would there.
-import { chromium, expect, test, type BrowserContext, type Page, type Worker } from '@playwright/test';
+import { chromium, expect, test, type BrowserContext, type Locator, type Page, type Worker } from '@playwright/test';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -343,12 +343,16 @@ test('from the panel, the prompt goes into the chat beside it, and the quiz in t
     pre.append(code);
     const reply = document.createElement('div');
     reply.setAttribute('data-chatgpt-assistant-response', '');
+    reply.setAttribute('data-message-model-slug', 'gpt-5-thinking');
     reply.append(pre);
     document.getElementById('thread')!.append(reply);
     code.textContent = full.slice(0, 300);
     setTimeout(() => (code.textContent = full), 600);
   }, QUIZ_JSON);
   await expect(panel.locator('#json')).toHaveValue(QUIZ_JSON, { timeout: 8000 });
+  // Tagged with the chat and the model that wrote it, here and in Saved.
+  await expect(panel.locator('#quizHeadText .made-by')).toHaveText('ChatGPT · GPT-5 Thinking');
+  await expect(panel.locator('#savedList li').first().locator('.made-by')).toHaveText('ChatGPT · GPT-5 Thinking');
   await expect(panel.locator('#questions > li')).toHaveCount(2);
   await expect(panel.locator('#toast')).toContainText('“Recursion” from ChatGPT');
 
@@ -597,6 +601,87 @@ test('Add image: a picture made in ChatGPT comes back to the question', async ()
   await panel.close();
 });
 
+/** Starts a drag on the chat page and returns what it carries, as Chrome would hand it to the panel. */
+async function dragFrom(chat: Page, selector: string): Promise<Record<string, string>> {
+  return chat.evaluate(sel => {
+    const element = document.querySelector('qtiq-quiz-buttons')?.shadowRoot?.querySelector(sel) ?? document.querySelector(sel)!;
+    const transfer = new DataTransfer();
+    element.dispatchEvent(new DragEvent('dragstart', { dataTransfer: transfer, bubbles: true, cancelable: true }));
+    return Object.fromEntries(transfer.types.map(type => [type, transfer.getData(type)]));
+  }, selector);
+}
+
+/** Drops what a drag carried onto an element of the panel. */
+async function dropOn(panel: Page, target: Locator, data: Record<string, string>) {
+  await target.evaluate((element, carried) => {
+    const transfer = new DataTransfer();
+    for (const [type, value] of Object.entries(carried)) {
+      transfer.setData(type, value);
+    }
+    for (const type of ['dragenter', 'dragover', 'drop']) {
+      element.dispatchEvent(new DragEvent(type, { dataTransfer: transfer, bubbles: true, cancelable: true }));
+    }
+  }, data);
+}
+
+test('a picture or diagram dragged from the chat goes onto the question it is dropped on', async () => {
+  await worker.evaluate(() => chrome.storage.local.remove('qtiq:draft'));
+  await sendFromChat(QUIZ_JSON, 'ChatGPT', Date.now());
+  const panel = await openApp();
+  const questions = panel.locator('#questions > li');
+  await expect(questions).toHaveCount(2);
+  const chat = await context.newPage();
+  await chat.goto('https://chatgpt.com/c/compose');
+  await expect(panel.locator('#sendToChat')).toHaveText('Add to ChatGPT');
+
+  // Any large picture in the chat, with no request made: dragged, it carries its bytes.
+  await chat.route('https://chatgpt.com/backend-api/estuary/content*', route => route.fulfill({ body: PICTURE, contentType: 'image/png' }));
+  await chat.evaluate(() => {
+    const img = document.createElement('img');
+    img.id = 'made';
+    img.src = 'https://chatgpt.com/backend-api/estuary/content?id=file_9';
+    const div = document.createElement('div');
+    div.setAttribute('data-chatgpt-assistant-response', '');
+    div.append(img);
+    document.getElementById('thread')!.append(div);
+    return img.decode();
+  });
+  const picture = await dragFrom(chat, '#made');
+  expect(JSON.parse(picture['application/x-qtiq-image']!)).toEqual(expect.objectContaining({ site: 'ChatGPT', data: expect.stringMatching(/^data:image\/png/) }));
+  await dropOn(panel, questions.nth(1), picture);
+  await expect(questions.nth(1).locator('.image')).toHaveCount(1);
+  await expect(panel.locator('#toast')).toContainText('Added the picture to question 2');
+  expect(await questions.nth(1).locator('.image img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(300);
+
+  // A diagram asked for question 1: its button is also a handle. Dropped on question 2, it goes there.
+  await panel.locator('[data-question="1"]').click();
+  await panel.locator('.image-choices button', { hasText: 'Draw a diagram in ChatGPT' }).click();
+  await expect(questions.first()).toContainText('Waiting for the diagram · or drag it here');
+  await expect(questions.first()).toHaveClass(/\bawaiting-image\b/);
+  await chat.evaluate(() => {
+    const pre = document.createElement('pre');
+    pre.append(Object.assign(document.createElement('code'), { textContent: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><title>A stack of calls</title></svg>' }));
+    const div = document.createElement('div');
+    div.setAttribute('data-chatgpt-assistant-response', '');
+    div.append(pre);
+    document.getElementById('thread')!.append(div);
+  });
+  const button = chat.locator('qtiq-quiz-buttons [data-qtiq="add-image"]');
+  await expect(button).toHaveAttribute('draggable', 'true');
+  const diagram = await dragFrom(chat, '[data-qtiq="add-image"]');
+  expect(diagram['text/plain']).toContain('<svg');
+  await dropOn(panel, questions.nth(1), diagram);
+  await expect(questions.nth(1).locator('.image input')).toHaveValue('A stack of calls');
+  // From the chat, it replaced the chat's picture there.
+  await expect(questions.nth(1).locator('.image')).toHaveCount(1);
+
+  // Not a picture: nothing changes, and the panel says why.
+  await dropOn(panel, questions.nth(1), { 'text/plain': 'just words' });
+  await expect(panel.locator('#toast')).toContainText('That is not a picture or an SVG diagram');
+  await chat.close();
+  await panel.close();
+});
+
 test('beside a chat there is one button; the content script put in again does not run twice', async () => {
   await worker.evaluate(() => chrome.storage.local.remove('qtiq:draft'));
   const panel = await openApp();
@@ -670,6 +755,9 @@ test('a quiz with images: its diagrams come in the same reply, then the pictures
   await panel.evaluate(() => { chrome.permissions.request = () => Promise.resolve(true); });
   await wanted.getByRole('button', { name: 'Make it in ChatGPT' }).click();
   await expect(chat.locator('#composer')).toContainText('What the picture should show: a glass jar of marbles');
+  // The question the picture is for comes into view, marked as the place to drop it.
+  await expect(panel.locator('#questions > li').nth(1)).toHaveClass(/\bawaiting-image\b/);
+  await expect(panel.locator('#questions > li').nth(1)).toBeInViewport();
   await expect.poll(() => chat.evaluate(() => (window as unknown as { sentCount?: number }).sentCount ?? 0)).toBe(1);
   await expect(wanted).toContainText('Making the picture for question 2 in ChatGPT');
   await chat.route('https://chatgpt.com/backend-api/estuary/content*', route => route.fulfill({ body: PICTURE, contentType: 'image/png' }));

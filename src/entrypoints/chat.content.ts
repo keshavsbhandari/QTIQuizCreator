@@ -1,5 +1,5 @@
-import { svgIn, type ChatImageAnswer, type ChatImageMessage, type ImageKind } from '@/lib/chat-image';
-import { diagramNumber, quizInText, SITE_NAMES, USER_SELECTOR, type ChatAnswer, type FoundQuiz, type InsertPromptMessage, type PingMessage, type ViewQuizMessage } from '@/lib/chat-quiz';
+import { DRAG_TYPE, svgIn, type ChatImageAnswer, type ChatImageMessage, type DraggedImage, type ImageKind } from '@/lib/chat-image';
+import { diagramNumber, MODEL_SELECTORS, modelLabel, quizInText, SITE_NAMES, USER_SELECTOR, type ChatAnswer, type FoundQuiz, type InsertPromptMessage, type PingMessage, type ViewQuizMessage } from '@/lib/chat-quiz';
 
 // On ChatGPT, Claude and Gemini: the side panel puts its prompt in this page's message box, and the
 // quiz in the reply that follows goes to the panel by itself. From then on, in that conversation, each
@@ -61,6 +61,8 @@ const STYLE = `
     white-space: nowrap;
   }
   button:hover { background: #4239a3; }
+  button[draggable="true"] { cursor: grab; }
+  button[draggable="true"]:active { cursor: grabbing; }
   button:focus-visible { outline: 2px solid #a8a0f5; outline-offset: 2px; }
   button[hidden] { display: none; }
   button.stale { background: #8a3b3b; }
@@ -199,6 +201,33 @@ interface Target {
   src: string;
   svg?: string;
   changed: number;
+  /** The picture's bytes, read ahead so a drag can carry them (a drag cannot wait for them). */
+  data?: string | null;
+}
+
+/** The picture as a data: URL drawn now, for a drag; null when the page may not read it (another site's). */
+function drawPicture(img: HTMLImageElement): string | null {
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    canvas.getContext('2d')!.drawImage(img, 0, 0);
+    return canvas.toDataURL('image/png');
+  } catch {
+    return null;
+  }
+}
+
+/** Puts a picture or diagram in a drag, for QTIQuiz Creator to take onto the question it is dropped on. */
+function carry(transfer: DataTransfer, image: DraggedImage, site: string) {
+  transfer.setData(DRAG_TYPE, JSON.stringify({ ...image, site }));
+  if (image.svg) {
+    // Read as SVG code where the custom type does not arrive.
+    transfer.setData('text/plain', image.svg);
+  } else if (image.url && !transfer.types.includes('text/uri-list')) {
+    transfer.setData('text/uri-list', image.url);
+  }
+  transfer.effectAllowed = 'copy';
 }
 
 /** The picture's bytes as a data: URL, read here where the page's own access applies; null if it cannot be. */
@@ -233,6 +262,29 @@ async function readPicture(img: HTMLImageElement): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * The model that wrote the reply holding this code block, as the page names it: on the reply itself
+ * where the chat says (ChatGPT), else on its model picker, with a mode that is switched on.
+ */
+function readModel(site: string, pre: HTMLElement | undefined): string | undefined {
+  const where = MODEL_SELECTORS[site];
+  if (!where) {
+    return undefined;
+  }
+  const onReply = where.reply && where.attribute ? pre?.closest(where.reply)?.getAttribute(where.attribute) : null;
+  let model = modelLabel(onReply, site);
+  for (const selector of where.picker) {
+    if (model) {
+      break;
+    }
+    const picker = document.querySelector<HTMLElement>(selector);
+    model = modelLabel(picker?.innerText || picker?.textContent, site);
+  }
+  const mode = (where.modes ?? []).map(selector => document.querySelector<HTMLElement>(selector)).find(Boolean);
+  const modeName = mode ? modelLabel(mode.getAttribute('aria-label') ?? mode.innerText, site) : undefined;
+  return model && modeName && !model.includes(modeName) ? `${model} · ${modeName}` : (model ?? modeName);
 }
 
 interface Block {
@@ -334,6 +386,19 @@ class QuizButtons {
       button.innerHTML = `${PICTURE_ICON}<span></span>`;
       target = { element, button, src: '', changed: 0 };
       const made = target;
+      // The button is also a handle: dragged onto any question in the app, the picture goes there.
+      button.draggable = true;
+      button.addEventListener('dragstart', event => {
+        if (!event.dataTransfer) {
+          return;
+        }
+        const picture = made.svg ? null : (made.data ?? drawPicture(made.element as HTMLImageElement));
+        carry(event.dataTransfer, made.svg ? { svg: made.svg } : { ...(picture ? { data: picture } : {}), url: made.src }, this.site);
+        const element = made.svg ? null : made.element as HTMLImageElement;
+        if (element) {
+          event.dataTransfer.setDragImage(element, 24, 24);
+        }
+      });
       button.addEventListener('click', () => {
         // Straight from the click, so Chrome lets the panel open.
         try {
@@ -351,6 +416,15 @@ class QuizButtons {
       target.src = src;
       target.svg = svg;
       target.changed = Date.now();
+      target.data = undefined;
+      if (!svg) {
+        const reading = target;
+        void readPicture(element as HTMLImageElement).then(data => {
+          if (reading.src === src) {
+            reading.data = data;
+          }
+        });
+      }
       if (!target.button.classList.contains('working')) {
         this.labelTarget(target);
       }
@@ -362,6 +436,7 @@ class QuizButtons {
     const label = this.imageWait?.label ?? 'the question';
     target.button.lastElementChild!.textContent = text ?? `Add to ${label}`;
     target.button.setAttribute('aria-label', text ?? `Add this ${what} to ${label} in QTIQuiz Creator`);
+    target.button.title = `Click to add it to ${label}, or drag it onto any question in QTIQuiz Creator.`;
   }
 
   /** The newest one, once it has stopped changing, goes to the question by itself (a newer one replaces it). */
@@ -513,6 +588,10 @@ class QuizButtons {
   private send(block: Block, auto = false, button?: HTMLButtonElement, pre?: HTMLElement) {
     const message: ViewQuizMessage = { type: 'qtiq:view-quiz', json: block.text, site: this.site, auto, update: !!block.found?.update };
     const quizPre = pre ?? [...this.blocks].find(([, b]) => b === block)?.[0];
+    const model = readModel(this.site, quizPre);
+    if (model) {
+      message.model = model;
+    }
     if (quizPre && block.found?.diagrams && !block.found.update) {
       message.diagrams = this.diagramBlocks(quizPre).map(({ number, svg }) => ({ number, svg }));
     }
@@ -539,6 +618,17 @@ class QuizButtons {
     // The chat scrolls inside its own element, so listen in the capture phase.
     addEventListener('scroll', () => this.schedulePosition(), { capture: true, passive: true });
     addEventListener('resize', () => this.schedulePosition(), { passive: true });
+    // Any large picture in a reply can be dragged onto a question in the app: the drag carries its
+    // bytes where the page can read them (the app may not be allowed to fetch them itself).
+    addEventListener('dragstart', event => {
+      const img = event.target instanceof HTMLImageElement ? event.target : null;
+      if (!img || !event.dataTransfer || img.closest(USER_SELECTOR) || img.naturalWidth < 64 || img.naturalHeight < 64) {
+        return;
+      }
+      const url = img.currentSrc || img.src;
+      const data = [...this.targets.values()].find(t => t.element === img)?.data ?? drawPicture(img);
+      carry(event.dataTransfer, { ...(data ? { data } : {}), ...(/^https:/.test(url) ? { url } : {}) }, this.site);
+    }, { capture: true });
     this.scan();
   }
 

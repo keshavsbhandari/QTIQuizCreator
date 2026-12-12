@@ -15,6 +15,8 @@ export interface ViewQuizMessage {
   update?: boolean;
   /** The diagrams that came after the quiz in the same reply, by question number. */
   diagrams?: QuizDiagram[];
+  /** The model that wrote it, as the chat page names it (see modelLabel). */
+  model?: string;
 }
 
 /** A diagram from a quiz reply: one ```svg block whose first line is <!-- question N -->. */
@@ -71,6 +73,7 @@ export interface PanelQuiz {
   /** Rewritten questions for the quiz shown (see ViewQuizMessage). */
   update?: boolean;
   diagrams?: QuizDiagram[];
+  model?: string;
 }
 
 /** Sent by the background to an open side panel, over its port: close yourself. */
@@ -141,4 +144,72 @@ export function quizInText(text: string): FoundQuiz | null {
   }
   const diagrams = questions.filter(q => (q as { image?: { type?: unknown } } | null)?.image?.type === 'diagram').length;
   return { title: typeof title === 'string' ? title : '', questions: questions.length, update: update === true, diagrams };
+}
+
+// ---- which chat and model wrote a quiz ----
+
+/** Where a quiz came from, shown as a tag on it: "ChatGPT · GPT-5 Thinking". */
+export interface QuizSource {
+  site: string;
+  model?: string;
+}
+
+/**
+ * Where each chat page names the model it is using: ChatGPT puts it on each reply (a slug such as
+ * "gpt-5-thinking"), and all three show it on their model picker. The first that has a name wins.
+ */
+export const MODEL_SELECTORS: Record<string, { reply?: string; attribute?: string; picker: string[]; modes?: string[] }> = {
+  ChatGPT: {
+    reply: '[data-message-model-slug]',
+    attribute: 'data-message-model-slug',
+    picker: ['[data-testid="model-switcher-dropdown-button"]', 'button[aria-label^="Model selector"]'],
+  },
+  Gemini: {
+    picker: ['[data-test-id="bard-mode-menu-button"]', 'button.gds-mode-switch-button', '.input-area-switch-label', '[data-test-id="logo-pill-label-container"]'],
+  },
+  Claude: {
+    picker: ['[data-testid="model-selector-dropdown"]', 'button[aria-label^="Model"]'],
+    // Turned on, the extended-thinking toggle is a mode of its own.
+    modes: ['button[aria-pressed="true"][aria-label*="xtended thinking"]', 'button[aria-checked="true"][aria-label*="xtended thinking"]'],
+  },
+};
+
+const capital = (word: string) => word ? word[0]!.toUpperCase() + word.slice(1) : word;
+
+/**
+ * The model a chat named, made short and readable for a tag: "gpt-5-thinking" becomes "GPT-5 Thinking",
+ * "o3-pro" "o3 Pro", a picker's "ChatGPT 5 Thinking" "GPT-5 Thinking". Undefined when there is none.
+ */
+export function modelLabel(raw: string | null | undefined, site: string): string | undefined {
+  const text = (raw ?? '').split(/\r?\n/).map(line => line.trim()).find(Boolean) ?? '';
+  if (!text) {
+    return undefined;
+  }
+  let label: string;
+  if (/^[a-z0-9][a-z0-9.]*(-[a-z0-9.]+)*$/.test(text) && /[-\d]/.test(text)) {
+    // A slug, as ChatGPT puts on its replies.
+    const [first = '', ...rest] = text.split('-');
+    const head = first === 'gpt' && rest.length ? `GPT-${rest.shift()}` : first === 'gpt' ? 'GPT' : first;
+    label = [head, ...rest.map(capital)].join(' ');
+  } else {
+    label = text.replace(/\s+/g, ' ');
+    // The picker repeats the chat's own name: "ChatGPT 5 Thinking", "Gemini 2.5 Pro".
+    const name = new RegExp(`^${site}\\s+`, 'i');
+    if (name.test(label)) {
+      label = label.replace(name, '');
+      if (site === 'ChatGPT' && /^\d/.test(label)) {
+        label = `GPT-${label}`;
+      }
+    }
+  }
+  label = label.replace(/[<>]/g, '').trim().slice(0, 40).trim();
+  return label && label.toLowerCase() !== site.toLowerCase() ? label : undefined;
+}
+
+/** The tag's text: the chat, and the model when it is known. */
+export function sourceTag(source: QuizSource | null | undefined): string {
+  if (!source?.site) {
+    return '';
+  }
+  return source.model ? `${source.site} · ${source.model}` : source.site;
 }

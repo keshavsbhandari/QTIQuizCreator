@@ -102,3 +102,76 @@ export function sniffImageType(bytes: Uint8Array): string | null {
   if (/^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(head)) return 'image/svg+xml';
   return null;
 }
+
+// ---- dragging a picture or diagram from the chat onto a question ----
+
+/** What a chat page puts in a drag of its picture or diagram, as JSON (see readDrop). */
+export const DRAG_TYPE = 'application/x-qtiq-image';
+
+/** A dragged picture or diagram: its SVG, its bytes as a data: URL, or where to fetch it. */
+export interface DraggedImage {
+  svg?: string;
+  data?: string;
+  url?: string;
+  /** The chat it came from, when a chat page says so. */
+  site?: string;
+}
+
+/** The parts of a DataTransfer a drop is read from. */
+export interface DropData {
+  types: readonly string[];
+  getData(type: string): string;
+  files?: ArrayLike<File> | null;
+}
+
+/** The kinds of drag a question can take: decided while dragging, when only the types can be seen. */
+export function mayBeImage(types: readonly string[]): boolean {
+  return types.some(type => type === DRAG_TYPE || type === 'Files' || type === 'text/uri-list' || type === 'text/html' || type === 'text/plain');
+}
+
+const pictureUrl = (url: string) => /^(https:\/\/|data:image\/)/i.test(url.trim()) ? url.trim() : null;
+
+/**
+ * The picture or diagram in a drop: from a chat page of this extension, a file, an image dragged
+ * from any page (its address), or SVG code. A file comes back as is; null when there is none.
+ */
+export function readDrop(drop: DropData): DraggedImage | { file: File } | null {
+  if (drop.types.includes(DRAG_TYPE)) {
+    try {
+      const sent = JSON.parse(drop.getData(DRAG_TYPE)) as DraggedImage;
+      const svg = typeof sent.svg === 'string' ? svgIn(sent.svg) : null;
+      const data = typeof sent.data === 'string' && sent.data.startsWith('data:image/') ? sent.data : undefined;
+      const url = typeof sent.url === 'string' ? pictureUrl(sent.url) ?? undefined : undefined;
+      const site = typeof sent.site === 'string' ? sent.site.slice(0, 40) : undefined;
+      if (svg || data || url) {
+        return { ...(svg ? { svg } : { ...(data ? { data } : {}), ...(url ? { url } : {}) }), ...(site ? { site } : {}) };
+      }
+    } catch {
+      // Not ours after all: read it as any other drop.
+    }
+  }
+  const file = Array.from(drop.files ?? []).find(f => f.type.startsWith('image/'));
+  if (file) {
+    return { file };
+  }
+  const text = drop.types.includes('text/plain') ? drop.getData('text/plain') : '';
+  const svg = svgIn(text.trim());
+  if (svg) {
+    return { svg };
+  }
+  const html = drop.types.includes('text/html') ? drop.getData('text/html') : '';
+  const inlineSvg = html.match(/<svg[\s>][\s\S]*?<\/svg>/i)?.[0];
+  if (inlineSvg && !/<img\b/i.test(html)) {
+    return { svg: inlineSvg };
+  }
+  const src = html.match(/<img\b[^>]*\ssrc\s*=\s*("([^"]*)"|'([^']*)')/i);
+  const fromHtml = src ? pictureUrl((src[2] ?? src[3] ?? '').replace(/&amp;/g, '&')) : null;
+  if (fromHtml) {
+    return { url: fromHtml };
+  }
+  const uri = drop.types.includes('text/uri-list')
+    ? drop.getData('text/uri-list').split(/\r?\n/).find(line => line && !line.startsWith('#')) ?? ''
+    : '';
+  const fromList = pictureUrl(uri);
+  return fromList ? { url: fromList } : null;
+}

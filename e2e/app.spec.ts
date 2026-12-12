@@ -670,6 +670,8 @@ test('step 2: the answer is pasted onto a zone; the JSON is tucked away', async 
   await show(page, 'Build');
   await page.getByRole('button', { name: "Paste the AI's answer" }).click();
   await expect(page.locator('#status')).toContainText('From the clipboard');
+  // Pasted by hand: no tag for a chat or model, which are not known.
+  await expect(page.locator('#quizHeadText .made-by')).toHaveCount(0);
   // The JSON is there for those who want it.
   await page.click('#jsonMore > summary');
   await expect(page.locator('#json')).toBeVisible();

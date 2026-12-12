@@ -1,4 +1,4 @@
-import { cleanSvg, sniffImageType, svgIn, svgTitle } from './chat-image';
+import { cleanSvg, DRAG_TYPE, mayBeImage, readDrop, sniffImageType, svgIn, svgTitle } from './chat-image';
 import { buildImagePrompt } from './prompt';
 
 it('finds an SVG in a code block, and nothing else', () => {
@@ -31,4 +31,37 @@ it('asks for a picture or a diagram with the question for context, ending where 
   const diagram = buildImagePrompt(quiz, 0, 'diagram');
   expect(diagram).toContain('```svg code block');
   expect(diagram.endsWith('What the diagram should show: ')).toBe(true);
+});
+
+describe('readDrop', () => {
+  const drop = (data: Record<string, string>, files: File[] = []) => ({
+    types: [...Object.keys(data), ...(files.length ? ['Files'] : [])],
+    getData: (type: string) => data[type] ?? '',
+    files,
+  });
+
+  it('takes what a chat page put in the drag, checked', () => {
+    expect(readDrop(drop({ [DRAG_TYPE]: JSON.stringify({ svg: '<svg viewBox="0 0 1 1"></svg>', site: 'Gemini' }) }))).toEqual({ svg: '<svg viewBox="0 0 1 1"></svg>', site: 'Gemini' });
+    expect(readDrop(drop({ [DRAG_TYPE]: JSON.stringify({ data: 'data:image/png;base64,AA', url: 'https://x.oaiusercontent.com/a.png' }) })))
+      .toEqual({ data: 'data:image/png;base64,AA', url: 'https://x.oaiusercontent.com/a.png' });
+    // Anything else in it is left out: no scripts' addresses, no other kinds of data.
+    expect(readDrop(drop({ [DRAG_TYPE]: JSON.stringify({ data: 'data:text/html,x', url: 'javascript:alert(1)' }) }))).toBeNull();
+  });
+
+  it('takes a file, SVG code, or a picture dragged from any page', () => {
+    const file = new File(['x'], 'a.png', { type: 'image/png' });
+    expect(readDrop(drop({}, [file]))).toEqual({ file });
+    expect(readDrop(drop({ 'text/plain': '  <svg viewBox="0 0 2 2"><title>t</title></svg>\n' }))).toEqual({ svg: '<svg viewBox="0 0 2 2"><title>t</title></svg>' });
+    expect(readDrop(drop({ 'text/html': '<meta charset="utf-8"><img src="https://lh3.googleusercontent.com/p?a=1&amp;b=2" alt="">', 'text/uri-list': 'https://gemini.google.com/' })))
+      .toEqual({ url: 'https://lh3.googleusercontent.com/p?a=1&b=2' });
+    expect(readDrop(drop({ 'text/uri-list': '# comment\nhttps://files.oaiusercontent.com/f.webp' }))).toEqual({ url: 'https://files.oaiusercontent.com/f.webp' });
+    expect(readDrop(drop({ 'text/plain': 'just some words' }))).toBeNull();
+    expect(readDrop(drop({ 'text/uri-list': 'http://insecure.test/a.png' }))).toBeNull();
+  });
+
+  it('knows, while dragging, which drags may hold a picture', () => {
+    expect(mayBeImage(['Files'])).toBe(true);
+    expect(mayBeImage([DRAG_TYPE])).toBe(true);
+    expect(mayBeImage([])).toBe(false);
+  });
 });

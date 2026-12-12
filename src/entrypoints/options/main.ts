@@ -8,8 +8,9 @@ import { isAddAnswer, mergeAdd, mergeRedo } from '@/lib/redo';
 import { $, applyPageTheme, downloadQuizZip, el, exportSummary, fillSelect, PAGE_THEME_KEY, pageTheme, questionCard, renderStatusBox, setupCodeThemeSelect, toast } from '@/lib/ui';
 import { showShortcut } from '@/lib/shortcut';
 import { EXAMPLES, exampleFor, exampleKey, exampleName } from '@/lib/examples';
-import { cleanSvg, IMAGE_DONE_KEY, IMAGE_HOSTS, IMAGE_WAIT_KEY, IMAGE_WAIT_MS, svgTitle, type ImageDone, type ImageKind, type PendingImage } from '@/lib/chat-image';
-import { CLOSE_PANEL, isChatUrl, SITE_NAMES, PANEL_KEY, REDO_KEY, type ChatAnswer, type InsertPromptMessage, type PanelQuiz, type PendingRedo, type PingMessage } from '@/lib/chat-quiz';
+import { cleanSvg, IMAGE_DONE_KEY, IMAGE_HOSTS, IMAGE_WAIT_KEY, IMAGE_WAIT_MS, mayBeImage, readDrop, svgTitle, type ImageDone, type ImageKind, type PendingImage } from '@/lib/chat-image';
+import { checkPicture, PICTURE_EXTENSION, readPicture } from '@/lib/picture';
+import { CLOSE_PANEL, isChatUrl, SITE_NAMES, PANEL_KEY, REDO_KEY, sourceTag, type ChatAnswer, type QuizSource, type InsertPromptMessage, type PanelQuiz, type PendingRedo, type PingMessage } from '@/lib/chat-quiz';
 import { openTry } from './try';
 import { renderCanvasView } from './canvas-view';
 import { createConfigDoc, imagesForKind, type ConfigDoc } from './configdoc';
@@ -612,8 +613,10 @@ function renderPreview() {
     if (pendingRedo?.keys.includes(key)) {
       head.append(el('span', { className: 'awaiting' }, 'Waiting for the chat'));
     } else if (imageWait?.key === key && !imageWait.received && Date.now() - imageWait.at < IMAGE_WAIT_MS) {
-      head.append(el('span', { className: 'awaiting' }, `Waiting for the ${imageWait.kind}`));
+      head.append(el('span', { className: 'awaiting' }, `Waiting for the ${imageWait.kind} · or drag it here`));
+      item.classList.add('awaiting-image');
     }
+    acceptDrops(item, key, index);
     head.append(el('span', { className: 'question-actions' }, edit, redo, add, remove));
     if (attached.length) {
       head.after(el('div', { className: 'images' }, ...attached.map(imageCard)));
@@ -820,12 +823,21 @@ function stopImageQueue() {
 }
 
 /** Asks the chat for the first image in line, and sends the request. */
-async function nextQueuedImage() {
+async function nextQueuedImage(): Promise<void> {
   const next = imageQueue?.[0];
   const index = next && quiz ? quiz.questions.findIndex(q => questionKey(q) === next.key) : -1;
   if (!next || index < 0 || !quiz || !chatTab) {
     imageQueue?.shift();
     if (imageQueue?.length) {
+      return nextQueuedImage();
+    }
+    stopImageQueue();
+    return;
+  }
+  if (images.some(image => image.questionKey === next.key)) {
+    // Given one meanwhile (dropped on it, say): on to the next.
+    imageQueue!.shift();
+    if (imageQueue!.length) {
       return nextQueuedImage();
     }
     stopImageQueue();
@@ -847,6 +859,146 @@ async function nextQueuedImage() {
     toast(`The request for question ${index + 1} is in the ${site} message box: press Send there.`);
   }
   renderPreview();
+  scrollToQuestion(index);
+}
+
+/** Brings a question into view in Preview: the one the chat is making an image for, say. */
+function scrollToQuestion(index: number) {
+  showView('quiz');
+  if (quiz) {
+    active = 'preview';
+    renderFolds();
+  }
+  $('questions').children[index]?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+// ---- a picture or diagram dragged onto a question ----
+
+/** A drag that started on this page (text being moved, say) is not a picture for a question. */
+let draggingHere = false;
+
+/** A question takes a picture or diagram dropped on it: from the chat beside it, another page or a file. */
+function acceptDrops(item: HTMLElement, key: string, index: number) {
+  let depth = 0;
+  const takes = (event: DragEvent) => !draggingHere && editing === null && !!event.dataTransfer && mayBeImage(event.dataTransfer.types);
+  item.dataset.dropLabel = `Drop to add it to question ${index + 1}`;
+  item.addEventListener('dragenter', event => {
+    if (takes(event)) {
+      event.preventDefault();
+      depth++;
+      item.classList.add('drop-here');
+    }
+  });
+  item.addEventListener('dragover', event => {
+    if (takes(event)) {
+      event.preventDefault();
+      event.dataTransfer!.dropEffect = 'copy';
+    }
+  });
+  item.addEventListener('dragleave', () => {
+    depth = Math.max(0, depth - 1);
+    if (!depth) {
+      item.classList.remove('drop-here');
+    }
+  });
+  item.addEventListener('drop', event => {
+    depth = 0;
+    item.classList.remove('drop-here');
+    if (takes(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      void dropImage(event.dataTransfer!, key, index);
+    }
+  });
+}
+
+/** Puts what was dropped on a question there: from a chat, it replaces the chat's last one. */
+async function dropImage(transfer: DataTransfer, key: string, index: number) {
+  const dropped = readDrop(transfer);
+  if (!dropped) {
+    toast('That is not a picture or an SVG diagram. Drag the picture itself, or its Add to question button.');
+    return;
+  }
+  if (!quiz?.questions[index] || questionKey(quiz.questions[index]) !== key) {
+    return;
+  }
+  let file: File;
+  let alt = '';
+  let kind: ImageKind = 'picture';
+  const site = 'file' in dropped ? 'your computer' : (dropped.site ?? chatTab?.site ?? 'the chat');
+  try {
+    if ('file' in dropped) {
+      const { blob, type } = await checkPicture(dropped.file);
+      const name = dropped.file.name.replace(/\.[^.]*$/, '') || 'picture';
+      if (type === 'image/svg+xml') {
+        const svg = cleanSvg(await blob.text());
+        alt = svgTitle(svg);
+        kind = 'diagram';
+        file = new File([svg], `${name}.svg`, { type });
+      } else {
+        file = new File([blob], `${name}.${PICTURE_EXTENSION[type] ?? 'png'}`, { type });
+      }
+    } else if (dropped.svg) {
+      const svg = cleanSvg(dropped.svg);
+      alt = svgTitle(svg);
+      kind = 'diagram';
+      file = new File([svg], 'diagram.svg', { type: 'image/svg+xml' });
+    } else {
+      const { blob, type } = await readPicture(dropped);
+      file = new File([blob], `picture.${PICTURE_EXTENSION[type] ?? 'png'}`, { type });
+    }
+    if (!('file' in dropped)) {
+      for (const old of images.filter(image => image.questionKey === key && image.source === 'chat')) {
+        await removeImage(old.id);
+        forgetImageUrl(old.id);
+      }
+    }
+    await addImage(key, file, 'file' in dropped ? undefined : 'chat', alt);
+  } catch (error) {
+    toast(`The ${kind} was not added: ${(error as Error).message}`);
+    return;
+  }
+  const done: ImageDone = { at: Date.now(), key, kind, number: index + 1, site, auto: false };
+  if (imageWait?.key === key && Date.now() - imageWait.at < IMAGE_WAIT_MS) {
+    // The one this question was waiting for: what came by itself does, the queue moving on included.
+    imageWait = { ...imageWait, received: Date.now() };
+    await chrome.storage.session.set({ [IMAGE_WAIT_KEY]: imageWait });
+    await takeChatImage(done);
+    return;
+  }
+  images = await listImages();
+  recentlyUpdated.clear();
+  recentlyUpdated.add(key);
+  renderPreview();
+  updateExportNote();
+  keepQuiz();
+  toast(`Added the ${kind} to question ${index + 1}.${kind === 'picture' ? ' Describe it under the picture, for students who can’t see it.' : ''}`);
+}
+
+function setupDrops() {
+  addEventListener('dragstart', () => {
+    draggingHere = true;
+  });
+  addEventListener('dragend', () => {
+    draggingHere = false;
+  });
+  // Dropped beside the questions, a picture would open in place of the app.
+  addEventListener('dragover', event => {
+    if (!draggingHere && event.dataTransfer?.types.includes('Files')) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'none';
+    }
+  });
+  addEventListener('drop', event => {
+    const target = event.target as HTMLElement | null;
+    const editable = target?.closest('input, textarea, [contenteditable="true"]');
+    if (!draggingHere && !editable && event.dataTransfer && (event.dataTransfer.types.includes('Files') || readDrop(event.dataTransfer))) {
+      event.preventDefault();
+      if (quiz) {
+        toast('Drop it on a question to add it there.');
+      }
+    }
+  });
 }
 
 /** The background put a picture from the chat on a question (or could not). */
@@ -1254,6 +1406,10 @@ function renderQuizHead() {
       el('h3', { id: 'quizTitle', textContent: quiz.title }),
       el('p', { id: 'quizDescription', className: 'say', textContent: quiz.description, hidden: !quiz.description }),
     );
+    const tag = madeByTag(draft.madeBy);
+    if (tag) {
+      text.append(tag);
+    }
     button.hidden = false;
     return;
   }
@@ -1600,13 +1756,29 @@ async function keepNow() {
   }
   const json = draft.json;
   const setup = setupOf(draft, settings);
-  if (entry && !unrelated && entry.json === json && entry.name === draft.quizName && JSON.stringify(entry.setup) === JSON.stringify(setup)) {
+  if (entry && !unrelated && entry.json === json && entry.name === draft.quizName && JSON.stringify(entry.setup) === JSON.stringify(setup)
+    && JSON.stringify(entry.madeBy) === JSON.stringify(draft.madeBy)) {
     return;
   }
-  library = withSaved(library, { id: draft.savedId, title: quiz.title, questions: quiz.questions.length, json, name: draft.quizName, savedAt: Date.now(), setup });
+  library = withSaved(library, {
+    id: draft.savedId, title: quiz.title, questions: quiz.questions.length, json, name: draft.quizName, savedAt: Date.now(), setup,
+    ...(draft.madeBy ? { madeBy: draft.madeBy } : {}),
+  });
   await saveLibrary(library);
   renderSaved();
   renderSavedNote();
+}
+
+/** A small tag naming the chat and model that wrote a quiz; null for one pasted by hand. */
+function madeByTag(madeBy: QuizSource | undefined): HTMLElement | null {
+  const text = sourceTag(madeBy);
+  if (!text) {
+    return null;
+  }
+  const tag = el('span', { className: 'made-by', textContent: text });
+  tag.dataset.site = madeBy!.site.toLowerCase();
+  tag.title = madeBy!.model ? `Written by ${madeBy!.site}, ${madeBy!.model}` : `Written by ${madeBy!.site} (the model was not shown on the page)`;
+  return tag;
 }
 
 /** Under the quiz: where it is kept, and the way to start a new one. */
@@ -1686,6 +1858,7 @@ async function openQuiz(entry: SavedQuiz) {
   draft.quizName = entry.name;
   draft.savedId = entry.id;
   draft.keep = true;
+  draft.madeBy = entry.madeBy;
   // Everything around it comes back too: step 1, the prompt and the export settings.
   const setup = cleanSetup(entry.setup);
   if (setup) {
@@ -1793,7 +1966,7 @@ function renderSaved() {
     });
     return el('li', { className: current ? 'current' : '' },
       el('div', { className: 'saved-info' },
-        el('strong', {}, entry.title),
+        el('span', { className: 'saved-title' }, el('strong', {}, entry.title), ...[madeByTag(entry.madeBy)].filter(t => !!t)),
         el('span', { className: 'fine' }, `${entry.questions} question${entry.questions === 1 ? '' : 's'} · ${savedDate(entry.savedAt)}${current ? ' · open now' : ''}`)),
       el('div', { className: 'saved-buttons' }, open, download, remove));
   }));
@@ -1926,6 +2099,7 @@ function takeChatQuiz(sent: PanelQuiz | undefined) {
   draft.keep = true;
   draft.json = sent.json;
   draft.quizName = '';
+  draft.madeBy = sent.site ? { site: sent.site, ...(sent.model ? { model: sent.model } : {}) } : undefined;
   $<HTMLTextAreaElement>('json').value = draft.json;
   $<HTMLInputElement>('quizName').value = '';
   persistDraft();
@@ -2185,6 +2359,7 @@ async function init() {
   $('undoEdit').addEventListener('click', () => void undoEdit());
   $('foldPreview').addEventListener('click', () => toggleFold('preview'));
   setupDeck();
+  setupDrops();
   $('previewDownload').addEventListener('click', () => $('download').click());
   setupGlassLight();
   if (chrome.tabs) {
@@ -2206,6 +2381,8 @@ async function init() {
       return;
     }
     const box = $<HTMLTextAreaElement>('json');
+    // Pasted by hand: which chat or model wrote it is not known.
+    draft.madeBy = undefined;
     box.value = text;
     box.dispatchEvent(new Event('input'));
   };

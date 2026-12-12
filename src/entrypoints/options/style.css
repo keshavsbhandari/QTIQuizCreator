@@ -3423,3 +3423,88 @@ qqc-interactive {
   flex: none;
   width: auto;
 }
+
+/* ---- a picture or diagram dragged onto a question ---- */
+
+/* The question the chat is making an image for: the place to drop it, if it does not come by itself. */
+.question.awaiting-image {
+  border-color: color-mix(in srgb, var(--brand) 45%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 12%, transparent);
+}
+
+.question.drop-here {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 30%, transparent);
+}
+
+.question.drop-here::after {
+  content: attr(data-drop-label);
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  border: 2px dashed var(--brand);
+  background: linear-gradient(var(--tint), var(--tint)), var(--glass-strong);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  color: var(--brand);
+  font-size: 15px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+/* ---- which chat and model wrote a quiz ---- */
+
+.saved-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.made-by {
+  --site: var(--brand);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 1px 9px 1px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--site) 30%, transparent);
+  background: color-mix(in srgb, var(--site) 10%, transparent);
+  color: color-mix(in srgb, var(--site) 75%, var(--fg));
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.made-by::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--site);
+}
+
+.made-by[data-site='chatgpt'] {
+  --site: #10a37f;
+}
+
+.made-by[data-site='claude'] {
+  --site: #d97757;
+}
+
+.made-by[data-site='gemini'] {
+  --site: #4b6bfb;
+}
+
+.quiz-head-text .made-by {
+  margin-top: 6px;
+}

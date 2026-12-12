@@ -1,4 +1,4 @@
-import { DRAG_TYPE, svgIn, type ChatImageAnswer, type ChatImageMessage, type DraggedImage, type ImageKind } from '@/lib/chat-image';
+import { DRAG_TYPE, FRAME_DIAGRAM, svgIn, type ChatImageAnswer, type ChatImageMessage, type DraggedImage, type ImageKind, type PanelOpenMessage, type ReadPictureAnswer, type ReadPictureMessage } from '@/lib/chat-image';
 import { diagramNumber, MODEL_SELECTORS, modelLabel, quizInText, SITE_NAMES, USER_SELECTOR, type ChatAnswer, type FoundQuiz, type InsertPromptMessage, type PingMessage, type ViewQuizMessage } from '@/lib/chat-quiz';
 
 // On ChatGPT, Claude and Gemini: the side panel puts its prompt in this page's message box, and the
@@ -28,7 +28,12 @@ export default defineContentScript({
     const site = SITE_NAMES[location.hostname] ?? 'the chat';
     const buttons = new QuizButtons(site);
     buttons.start();
-    chrome.runtime.onMessage.addListener((message: PingMessage | InsertPromptMessage, _sender, reply: (answer: ChatAnswer) => void) => {
+    chrome.runtime.onMessage.addListener((message: PingMessage | InsertPromptMessage | ReadPictureMessage, _sender, reply: (answer: ChatAnswer | ReadPictureAnswer) => void) => {
+      if (message?.type === 'qtiq:read-picture' && typeof message.url === 'string') {
+        // A picture dropped on the app that it cannot read itself (this page's blob, or a host it may not fetch).
+        void readPictureAt(message.url).then(data => reply(data ? { data } : {}));
+        return true;
+      }
       if (message?.type === 'qtiq:ping') {
         reply({ site });
       } else if (message?.type === 'qtiq:insert-prompt' && typeof message.text === 'string') {
@@ -62,6 +67,7 @@ const STYLE = `
   }
   button:hover { background: #4239a3; }
   button[draggable="true"] { cursor: grab; }
+  button.grip { height: 28px; padding: 0 11px 0 8px; border-radius: 14px; font-size: 12px; background: rgb(83 74 183 / 0.92); }
   button[draggable="true"]:active { cursor: grabbing; }
   button:focus-visible { outline: 2px solid #a8a0f5; outline-offset: 2px; }
   button[hidden] { display: none; }
@@ -218,6 +224,50 @@ function drawPicture(img: HTMLImageElement): string | null {
   }
 }
 
+const GRIP_ICON = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="6" cy="4" r="1.2"/><circle cx="10" cy="4" r="1.2"/><circle cx="6" cy="8" r="1.2"/><circle cx="10" cy="8" r="1.2"/><circle cx="6" cy="12" r="1.2"/><circle cx="10" cy="12" r="1.2"/></svg>';
+
+/** A picture in a reply that can go onto a question: large enough, and not in the person's own message or the message box. */
+function isReplyPicture(img: HTMLImageElement): boolean {
+  if (img.naturalWidth < 128 || img.naturalHeight < 128 || img.closest(USER_SELECTOR) || img.closest('[contenteditable="true"], form, qtiq-quiz-buttons')) {
+    return false;
+  }
+  const box = img.getBoundingClientRect();
+  return box.width >= 100 && box.height >= 80;
+}
+
+/** The reply picture at this point of the page, under whatever the chat lays over it (buttons, a shade). */
+function pictureAt(x: number, y: number): HTMLImageElement | null {
+  for (const element of document.elementsFromPoint(x, y)) {
+    if (element instanceof HTMLImageElement && isReplyPicture(element)) {
+      return element;
+    }
+  }
+  return null;
+}
+
+/** The bytes of a picture on this page, by its address (the app asks when a drop brought only that). */
+async function readPictureAt(url: string): Promise<string | null> {
+  const img = [...document.querySelectorAll('img')].find(i => i.currentSrc === url || i.src === url);
+  if (img) {
+    return readPicture(img);
+  }
+  try {
+    const response = await fetch(url, { credentials: 'include' });
+    const blob = response.ok ? await response.blob() : null;
+    if (!blob?.size) {
+      return null;
+    }
+    return await new Promise<string | null>(resolve => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' && reader.result.startsWith('data:image/') ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+}
+
 /** Puts a picture or diagram in a drag, for QTIQuiz Creator to take onto the question it is dropped on. */
 function carry(transfer: DataTransfer, image: DraggedImage, site: string) {
   transfer.setData(DRAG_TYPE, JSON.stringify({ ...image, site }));
@@ -225,6 +275,7 @@ function carry(transfer: DataTransfer, image: DraggedImage, site: string) {
     // Read as SVG code where the custom type does not arrive.
     transfer.setData('text/plain', image.svg);
   } else if (image.url && !transfer.types.includes('text/uri-list')) {
+    // A blob: address too: the app asks this page for its bytes (see readPictureAt).
     transfer.setData('text/uri-list', image.url);
   }
   transfer.effectAllowed = 'copy';
@@ -280,10 +331,14 @@ function readModel(site: string, pre: HTMLElement | undefined): string | undefin
       break;
     }
     const picker = document.querySelector<HTMLElement>(selector);
-    model = modelLabel(picker?.innerText || picker?.textContent, site);
+    // What it shows ("Hydrogen"; "Opus 5.5" over "Medium"), else its label ("…, currently Auto", "Model: Opus 5.5").
+    const named = picker?.getAttribute('aria-label')?.match(/(?:currently[:,]?|^Model:)\s+(.+?)\.?$/i)?.[1];
+    model = modelLabel(picker?.innerText?.trim() || named || picker?.textContent, site);
   }
   const mode = (where.modes ?? []).map(selector => document.querySelector<HTMLElement>(selector)).find(Boolean);
-  const modeName = mode ? modelLabel(mode.getAttribute('aria-label') ?? mode.innerText, site) : undefined;
+  const pressed = mode ? (mode.innerText.trim() || mode.getAttribute('aria-label') || '') : '';
+  // ChatGPT's switch says "Think": the mode is thinking.
+  const modeName = modelLabel(/^think$/i.test(pressed) ? 'Thinking' : pressed, site);
   return model && modeName && !model.includes(modeName) ? `${model} · ${modeName}` : (model ?? modeName);
 }
 
@@ -310,7 +365,16 @@ class QuizButtons {
   /** After the panel asked for a picture or diagram: what was on the page then, and the last one sent. */
   private imageWait: { kind: ImageKind; label: string; before: Set<Element>; until: number; lastSent: string } | null = null;
   private targets = new Map<HTMLElement, Target>();
+  /** While the app is beside this chat: a handle on the picture under the pointer, to drag it onto a question. */
+  private grip: HTMLButtonElement | null = null;
+  private gripImage: HTMLImageElement | null = null;
+  private gripHide: number | undefined;
+  /** Pictures read ahead (when the pointer comes onto them), so a drag can carry their bytes. */
+  private readAhead = new WeakMap<HTMLImageElement, { src: string; data: string | null }>();
+  private panelOpen = { open: false, checked: 0 };
   private imageTimer: number | undefined;
+  /** Gemini draws an SVG block in a frame and keeps no code on the page: what each frame says it drew. */
+  private frameDiagrams = new Map<HTMLElement, string>();
 
   constructor(private site: string) {}
 
@@ -319,7 +383,7 @@ class QuizButtons {
     // Quizzes already on the page stay without buttons, as after a quiz request.
     this.before ??= new Set(this.blocks.keys());
     this.markOurs();
-    const before = new Set<Element>([...document.querySelectorAll('img'), ...this.blocks.keys()]);
+    const before = new Set<Element>([...document.querySelectorAll('img, svg-code-block'), ...this.blocks.keys()]);
     this.imageWait = { kind, label, before, until: Date.now() + 30 * 60_000, lastSent: '' };
     for (const target of this.targets.values()) {
       target.button.remove();
@@ -490,6 +554,105 @@ class QuizButtons {
     this.schedulePosition();
   }
 
+  /** The bytes a drag of this picture carries: read ahead, drawn now, or else its address for the app to ask for. */
+  private carryPicture(transfer: DataTransfer, img: HTMLImageElement) {
+    const url = img.currentSrc || img.src;
+    const ahead = this.readAhead.get(img);
+    const data = (ahead?.src === url ? ahead.data : null)
+      ?? [...this.targets.values()].find(t => t.element === img)?.data
+      ?? drawPicture(img);
+    carry(transfer, { ...(data ? { data } : {}), ...(/^(https|blob):/.test(url) ? { url } : {}) }, this.site);
+  }
+
+  private async isPanelOpen(): Promise<boolean> {
+    if (Date.now() - this.panelOpen.checked > 3000) {
+      this.panelOpen.checked = Date.now();
+      try {
+        this.panelOpen.open = (await chrome.runtime.sendMessage({ type: 'qtiq:panel-open' } satisfies PanelOpenMessage)) === true;
+      } catch {
+        this.panelOpen.open = false;
+      }
+    }
+    return this.panelOpen.open;
+  }
+
+  /** The pointer is here: over a reply picture, with the app beside this chat, it gets the drag handle. */
+  private async hover(x: number, y: number) {
+    const img = pictureAt(x, y);
+    const overGrip = !!this.grip && !this.grip.hidden && (() => {
+      const box = this.grip!.getBoundingClientRect();
+      return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+    })();
+    if (overGrip) {
+      clearTimeout(this.gripHide);
+      return;
+    }
+    // A picture that already has its own button (one being waited for) needs no second handle.
+    if (!img || [...this.targets.values()].some(t => t.element === img) || !(await this.isPanelOpen())) {
+      if (this.grip && !this.grip.hidden) {
+        clearTimeout(this.gripHide);
+        this.gripHide = window.setTimeout(() => this.hideGrip(), 400);
+      }
+      return;
+    }
+    clearTimeout(this.gripHide);
+    this.showGrip(img);
+  }
+
+  private showGrip(img: HTMLImageElement) {
+    if (!this.grip) {
+      const grip = document.createElement('button');
+      grip.type = 'button';
+      grip.className = 'grip';
+      grip.dataset.qtiq = 'drag-picture';
+      grip.draggable = true;
+      grip.innerHTML = `${GRIP_ICON}<span>Drag to a question</span>`;
+      grip.title = 'Drag this picture onto a question in QTIQuiz Creator';
+      grip.setAttribute('aria-label', 'Drag this picture onto a question in QTIQuiz Creator');
+      grip.addEventListener('dragstart', event => {
+        const picture = this.gripImage;
+        if (!event.dataTransfer || !picture) {
+          return;
+        }
+        this.carryPicture(event.dataTransfer, picture);
+        event.dataTransfer.setDragImage(picture, 24, 24);
+      });
+      grip.addEventListener('dragend', () => this.hideGrip());
+      this.layer.append(grip);
+      this.grip = grip;
+    }
+    this.gripImage = img;
+    const src = img.currentSrc || img.src;
+    if (this.readAhead.get(img)?.src !== src) {
+      const entry = { src, data: null as string | null };
+      this.readAhead.set(img, entry);
+      void readPicture(img).then(data => {
+        entry.data = data;
+      });
+    }
+    this.grip.hidden = false;
+    this.placeGrip();
+  }
+
+  private hideGrip() {
+    if (this.grip) {
+      this.grip.hidden = true;
+    }
+    this.gripImage = null;
+  }
+
+  private placeGrip() {
+    if (!this.grip || this.grip.hidden || !this.gripImage) {
+      return;
+    }
+    const box = this.gripImage.getBoundingClientRect();
+    if (!box.height || box.bottom < 0 || box.top > innerHeight) {
+      this.hideGrip();
+      return;
+    }
+    this.grip.style.transform = `translate(${Math.round(Math.max(8, box.left + 10))}px, ${Math.round(Math.max(8, box.top + 10))}px)`;
+  }
+
   /** The next quiz to show up in a reply goes to the side panel without a click. */
   awaitReply() {
     this.before = new Set(this.blocks.keys());
@@ -565,7 +728,9 @@ class QuizButtons {
   private diagramBlocks(quizPre: HTMLElement): { number: number; svg: string; block: Block }[] {
     const found: { number: number; svg: string; block: Block }[] = [];
     let after = false;
-    for (const [pre, block] of this.blocks) {
+    // In page order: a Gemini frame may say what it drew after later blocks were seen.
+    const ordered = [...this.blocks].sort(([a], [b]) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    for (const [pre, block] of ordered) {
       if (pre === quizPre) {
         after = true;
         continue;
@@ -615,6 +780,20 @@ class QuizButtons {
     document.documentElement.append(host);
 
     new MutationObserver(() => this.scheduleScan()).observe(document.body, { childList: true, subtree: true, characterData: true });
+    // Gemini's drawing frames say what they drew (gemini-frame.content.ts): each counts as an SVG code block.
+    addEventListener('message', event => {
+      const data = event.data as { type?: unknown; svg?: unknown } | null;
+      if (data?.type !== FRAME_DIAGRAM || typeof data.svg !== 'string' || data.svg.length > 2_000_000 || !svgIn(data.svg)) {
+        return;
+      }
+      const frame = [...document.querySelectorAll('iframe')].find(f => f.contentWindow === event.source);
+      const host = frame?.closest<HTMLElement>('svg-code-block') ?? frame;
+      if (!host || host.closest(USER_SELECTOR) || host.closest('[contenteditable="true"], form')) {
+        return;
+      }
+      this.frameDiagrams.set(host, data.svg);
+      this.scheduleScan();
+    });
     // The chat scrolls inside its own element, so listen in the capture phase.
     addEventListener('scroll', () => this.schedulePosition(), { capture: true, passive: true });
     addEventListener('resize', () => this.schedulePosition(), { passive: true });
@@ -625,10 +804,20 @@ class QuizButtons {
       if (!img || !event.dataTransfer || img.closest(USER_SELECTOR) || img.naturalWidth < 64 || img.naturalHeight < 64) {
         return;
       }
-      const url = img.currentSrc || img.src;
-      const data = [...this.targets.values()].find(t => t.element === img)?.data ?? drawPicture(img);
-      carry(event.dataTransfer, { ...(data ? { data } : {}), ...(/^https:/.test(url) ? { url } : {}) }, this.site);
+      this.carryPicture(event.dataTransfer, img);
     }, { capture: true });
+    // The drag handle follows the pointer onto pictures; the chat's own layers over them do not get in the way.
+    let pending = false;
+    addEventListener('pointermove', event => {
+      if (pending || event.pointerType === 'touch') {
+        return;
+      }
+      pending = true;
+      requestAnimationFrame(() => {
+        pending = false;
+        void this.hover(event.clientX, event.clientY);
+      });
+    }, { passive: true });
     this.scan();
   }
 
@@ -643,13 +832,25 @@ class QuizButtons {
     this.lastScan = Date.now();
     this.followPath();
     const seen = new Set<HTMLElement>();
+    const code: [HTMLElement, string][] = [];
     for (const pre of document.querySelectorAll<HTMLElement>('pre')) {
       if (pre.closest(USER_SELECTOR) || pre.closest('[contenteditable="true"], form')) {
         continue;
       }
-      seen.add(pre);
       // The code element holds the code alone; the <pre> may also hold the block's header.
-      const text = (pre.querySelector('code') ?? pre).textContent ?? '';
+      code.push([pre, (pre.querySelector('code') ?? pre).textContent ?? '']);
+    }
+    for (const [host, svg] of this.frameDiagrams) {
+      if (host.isConnected) {
+        code.push([host, svg]);
+      } else {
+        this.frameDiagrams.delete(host);
+      }
+    }
+    // In page order, as the quiz's diagrams are looked for after its block.
+    code.sort(([a], [b]) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    for (const [pre, text] of code) {
+      seen.add(pre);
       let block = this.blocks.get(pre);
       if (!block) {
         block = { text: '', found: null, button: null, changed: 0 };
@@ -720,6 +921,7 @@ class QuizButtons {
    * button. In a long block it stays in view while the block is on screen.
    */
   private position() {
+    this.placeGrip();
     const placed: [HTMLElement, HTMLButtonElement | null][] = [
       ...[...this.blocks].map(([pre, block]) => [pre, block.button] as [HTMLElement, HTMLButtonElement | null]),
       ...[...this.targets].map(([element, target]) => [element, target.button] as [HTMLElement, HTMLButtonElement]),

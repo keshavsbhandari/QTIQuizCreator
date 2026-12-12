@@ -62,7 +62,8 @@ describe('the model tag', () => {
 
   it('reads what a model picker shows, without the chat\'s own name or the rest of its menu', () => {
     expect(modelLabel('ChatGPT 5 Thinking', 'ChatGPT')).toBe('GPT-5 Thinking');
-    expect(modelLabel('  2.5 Pro\nOur most capable model ', 'Gemini')).toBe('2.5 Pro');
+    expect(modelLabel('Opus 5.5\n Medium', 'Claude')).toBe('Opus 5.5 · Medium');
+    expect(modelLabel('Hydrogen', 'Gemini')).toBe('Hydrogen');
     expect(modelLabel('Gemini 3 Thinking', 'Gemini')).toBe('3 Thinking');
     expect(modelLabel('Opus 4.1', 'Claude')).toBe('Opus 4.1');
     expect(modelLabel('Fast', 'Gemini')).toBe('Fast');

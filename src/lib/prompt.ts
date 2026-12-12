@@ -209,7 +209,7 @@ export function buildGuides(codeLanguage = 'python', images: ImageMode = 'none',
     lines.push(INTERACTIVE_GUIDE);
   }
   if (images !== 'none') {
-    lines.push(`- Images: give an image to the questions where seeing one helps (at most about one in three, and every question that needs one), adding "image": {"type": "diagram", "shows": "what it shows"}.${images === 'pictures' ? ' Use "type": "picture" where a photo-like picture helps more; make no picture now, I will ask for each one afterwards.' : ''} After the JSON block, add one ${fence}svg block per diagram, its first line <!-- question N --> (N = the question's number): a viewBox, a width of 600 to 900, a white background, dark lines, labels of at least 16px and a <title>; no scripts, outside images or web fonts. An image never gives the answer away.`);
+    lines.push(`- Images: give an image to the questions where seeing one helps (at most about one in three, and every question that needs one), adding "image": {"type": "diagram", "shows": "what it shows"}.${images === 'pictures' ? ' Use "type": "picture" where a photo-like picture helps more; make no picture now, I will ask for each one afterwards.' : ''} After the JSON block, add one ${fence}xml block per diagram holding its SVG code (xml, not svg, so the chat shows the code rather than drawing it), its first line <!-- question N --> (N = the question's number): a viewBox, a width of 600 to 900, a white background, dark lines, labels of at least 16px and a <title>; no scripts, outside images or web fonts. An image never gives the answer away.`);
   }
   return lines.join('\n');
 }
@@ -457,7 +457,7 @@ ${context}
 
 What the picture should show: ${shows}`;
   }
-  return `Please draw one diagram for this quiz question, as SVG in one \`\`\`svg code block in the chat itself, not in a canvas or artifact. Give the <svg> a viewBox, a width of 600 to 900 and a white background; use dark lines and labels of at least 16px; put a short description of the diagram in a <title>. No scripts, outside images or web fonts. It must not give away the answer.
+  return `Please draw one diagram for this quiz question, as SVG code in one \`\`\`xml code block in the chat itself (xml, not svg, so the chat shows the code rather than drawing it), not in a canvas or artifact. Give the <svg> a viewBox, a width of 600 to 900 and a white background; use dark lines and labels of at least 16px; put a short description of the diagram in a <title>. No scripts, outside images or web fonts. It must not give away the answer.
 
 ${context}
 

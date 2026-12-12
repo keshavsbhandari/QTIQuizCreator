@@ -108,6 +108,12 @@ export function sniffImageType(bytes: Uint8Array): string | null {
 /** What a chat page puts in a drag of its picture or diagram, as JSON (see readDrop). */
 export const DRAG_TYPE = 'application/x-qtiq-image';
 
+/**
+ * From a frame Gemini draws an SVG reply in, to the chat page around it: the diagram it drew, as
+ * `{ type: FRAME_DIAGRAM, svg }` (see gemini-frame.content.ts). Gemini keeps no SVG code on the page.
+ */
+export const FRAME_DIAGRAM = 'qtiq:frame-diagram';
+
 /** A dragged picture or diagram: its SVG, its bytes as a data: URL, or where to fetch it. */
 export interface DraggedImage {
   svg?: string;
@@ -129,7 +135,8 @@ export function mayBeImage(types: readonly string[]): boolean {
   return types.some(type => type === DRAG_TYPE || type === 'Files' || type === 'text/uri-list' || type === 'text/html' || type === 'text/plain');
 }
 
-const pictureUrl = (url: string) => /^(https:\/\/|data:image\/)/i.test(url.trim()) ? url.trim() : null;
+/** A picture's address a drop may carry: on the web, as data, or a page's own blob (read by that page, see ReadPictureMessage). */
+const pictureUrl = (url: string) => /^(https:\/\/|data:image\/|blob:https:\/\/)/i.test(url.trim()) ? url.trim() : null;
 
 /**
  * The picture or diagram in a drop: from a chat page of this extension, a file, an image dragged
@@ -174,4 +181,20 @@ export function readDrop(drop: DropData): DraggedImage | { file: File } | null {
     : '';
   const fromList = pictureUrl(uri);
   return fromList ? { url: fromList } : null;
+}
+
+/** From the app to a chat tab: the bytes of a picture on that page, by its address (a blob: one, say). */
+export interface ReadPictureMessage {
+  type: 'qtiq:read-picture';
+  url: string;
+}
+
+/** The chat page's answer: the picture as a data: URL, or nothing when it is not there or cannot be read. */
+export interface ReadPictureAnswer {
+  data?: string;
+}
+
+/** From a chat page to the background: whether the app's panel is open beside this tab. */
+export interface PanelOpenMessage {
+  type: 'qtiq:panel-open';
 }

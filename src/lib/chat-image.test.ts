@@ -29,7 +29,7 @@ it('asks for a picture or a diagram with the question for context, ending where 
   expect(picture).toContain('without giving away the answer');
   expect(picture.endsWith('What the picture should show: ')).toBe(true);
   const diagram = buildImagePrompt(quiz, 0, 'diagram');
-  expect(diagram).toContain('```svg code block');
+  expect(diagram).toContain('```xml code block');
   expect(diagram.endsWith('What the diagram should show: ')).toBe(true);
 });
 
@@ -57,6 +57,8 @@ describe('readDrop', () => {
     expect(readDrop(drop({ 'text/uri-list': '# comment\nhttps://files.oaiusercontent.com/f.webp' }))).toEqual({ url: 'https://files.oaiusercontent.com/f.webp' });
     expect(readDrop(drop({ 'text/plain': 'just some words' }))).toBeNull();
     expect(readDrop(drop({ 'text/uri-list': 'http://insecure.test/a.png' }))).toBeNull();
+    // A page's own picture: the chat page beside the app reads it.
+    expect(readDrop(drop({ 'text/uri-list': 'blob:https://gemini.google.com/5f1c' }))).toEqual({ url: 'blob:https://gemini.google.com/5f1c' });
   });
 
   it('knows, while dragging, which drags may hold a picture', () => {

@@ -524,7 +524,7 @@ test('Add image: a diagram from the chat lands on that question only, and a newe
   await expect(panel.locator('#toast')).toContainText('it will appear on question 2');
   await expect(panel.locator('#questions > li').nth(1)).toContainText('Waiting for the diagram');
   const typed = await chat.locator('#composer').innerText();
-  expect(typed).toContain('```svg');
+  expect(typed).toContain('```xml');
   expect(typed).toContain('What stops a recursive function?');
   expect(typed).toContain('- A base case');
   expect(typed.trimEnd().endsWith('What the diagram should show:')).toBe(true);
@@ -678,6 +678,102 @@ test('a picture or diagram dragged from the chat goes onto the question it is dr
   // Not a picture: nothing changes, and the panel says why.
   await dropOn(panel, questions.nth(1), { 'text/plain': 'just words' });
   await expect(panel.locator('#toast')).toContainText('That is not a picture or an SVG diagram');
+  await chat.close();
+  await panel.close();
+});
+
+test('Gemini: a picture only the page can read, under the chat\'s own layer, drags through a handle', async () => {
+  await worker.evaluate(() => chrome.storage.local.remove('qtiq:draft'));
+  await sendFromChat(QUIZ_JSON, 'Gemini', Date.now());
+  const panel = await openApp();
+  const questions = panel.locator('#questions > li');
+  await expect(questions).toHaveCount(2);
+  const chat = await context.newPage();
+  await chat.goto('https://gemini.google.com/app');
+  await expect(panel.locator('#sendToChat')).toHaveText('Add to Gemini');
+
+  // As Gemini shows a picture it made: a blob: address, a layer of buttons over it.
+  await chat.evaluate(async () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 240 });
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#3a7';
+    context.fillRect(0, 0, 320, 240);
+    const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b!), 'image/png'));
+    const img = Object.assign(document.createElement('img'), { id: 'made', src: URL.createObjectURL(blob), draggable: false });
+    const box = Object.assign(document.createElement('div'), { style: 'position:relative;width:320px' });
+    const shade = Object.assign(document.createElement('div'), { style: 'position:absolute;inset:0' });
+    box.append(img, shade);
+    document.getElementById('thread')!.append(box);
+    await img.decode();
+  });
+  const handle = chat.locator('qtiq-quiz-buttons [data-qtiq="drag-picture"]');
+  // With no panel beside the chat there is no handle.
+  await chat.mouse.move(150, 0);
+  await chat.locator('#made').hover({ force: true });
+  await chat.waitForTimeout(400);
+  await expect(handle).toHaveCount(0);
+
+  // The panel beside it (as the side panel connects): the pointer on the picture brings the handle.
+  const chatId = await worker.evaluate(async () => (await chrome.tabs.query({ url: 'https://gemini.google.com/*' }))[0]!.id!);
+  await panel.evaluate(id => {
+    (window as unknown as { side: chrome.runtime.Port }).side = chrome.runtime.connect({ name: `qtiq-panel:${id}` });
+  }, chatId);
+  await chat.waitForTimeout(3100); // The chat page asks again after a few seconds.
+  await chat.mouse.move(100, 100);
+  await chat.locator('#made').hover({ force: true });
+  await expect(handle).toBeVisible();
+  await expect(handle).toHaveText('Drag to a question');
+  const carried = await dragFrom(chat, '[data-qtiq="drag-picture"]');
+  const sent = JSON.parse(carried['application/x-qtiq-image']!);
+  expect(sent.site).toBe('Gemini');
+  expect(sent.url).toMatch(/^blob:https:\/\/gemini\.google\.com\//);
+  // (Earlier tests left a chat image on these questions: from the chat, the new one replaces it.)
+  const width = (n: number) => questions.nth(n).locator('.image img').first().evaluate(img => (img as HTMLImageElement).naturalWidth).catch(() => 0);
+  await dropOn(panel, questions.nth(1), carried);
+  await expect.poll(() => width(1)).toBe(320);
+  await expect(questions.nth(1).locator('.image')).toHaveCount(1);
+
+  // Only its address arrives (as from Chrome's own drag of the picture): the panel asks the chat for it.
+  await dropOn(panel, questions.nth(0), { 'text/uri-list': sent.url });
+  await expect.poll(() => width(0)).toBe(320);
+  await panel.evaluate(() => (window as unknown as { side: chrome.runtime.Port }).side.disconnect());
+  await chat.close();
+  await panel.close();
+});
+
+test('Gemini: a diagram it draws in a frame of its own, with no code on the page, comes back to the question', async () => {
+  await worker.evaluate(() => chrome.storage.local.remove('qtiq:draft'));
+  await sendFromChat(QUIZ_JSON, 'Gemini', Date.now());
+  const panel = await openApp();
+  const questions = panel.locator('#questions > li');
+  await expect(questions).toHaveCount(2);
+  const chat = await context.newPage();
+  await chat.goto('https://gemini.google.com/app');
+  await expect(panel.locator('#sendToChat')).toHaveText('Add to Gemini');
+  await panel.locator('[data-question="2"]').click();
+  await panel.locator('.image-choices button', { hasText: 'Draw a diagram in Gemini' }).click();
+  await expect(panel.locator('#toast')).toContainText('it will appear on question 2');
+  await expect(questions.nth(1)).toContainText('Waiting for the diagram');
+
+  // As Gemini shows an SVG reply: a script in a sealed frame draws it a moment later.
+  await chat.evaluate(() => {
+    const frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.style.cssText = 'width:700px;height:400px;border:0';
+    frame.srcdoc = '<!doctype html><body><div id="app-root"></div><script>setTimeout(function () {'
+      + 'document.getElementById("app-root").innerHTML = \'<svg viewBox="0 0 640 360" width="640" height="360"><title>A cart pushed along a track</title><rect width="640" height="360" fill="#fff"/></svg>\';'
+      + '}, 300);</' + 'script></body>';
+    const block = document.createElement('svg-code-block');
+    block.append(frame);
+    const reply = document.createElement('model-response');
+    reply.append(block);
+    document.getElementById('thread')!.append(reply);
+  });
+  const images = questions.nth(1).locator('.image');
+  await expect(images.locator('input')).toHaveValue('A cart pushed along a track', { timeout: 10000 });
+  await expect(images).toHaveCount(1);
+  await expect(panel.locator('#toast')).toContainText('Added the diagram from Gemini to question 2');
+  await expect(chat.locator('qtiq-quiz-buttons [data-qtiq="add-image"]')).toHaveText('✓ Added to question 2');
   await chat.close();
   await panel.close();
 });

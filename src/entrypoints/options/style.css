@@ -3508,3 +3508,16 @@ qqc-interactive {
 .quiz-head-text .made-by {
   margin-top: 6px;
 }
+
+/* Paste: an icon with its word, beside Add image. */
+button.paste-image {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+button.paste-image svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}

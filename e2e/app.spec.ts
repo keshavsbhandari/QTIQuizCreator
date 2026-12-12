@@ -405,6 +405,45 @@ test('colors code inline, follows the chosen theme and line numbers, and exports
   await page.close();
 });
 
+test('Paste: a copied picture goes onto the question, by its button or by Ctrl+V on the question', async () => {
+  const page = await openApp();
+  await paste(page, JSON.stringify(QUIZ));
+  await show(page, 'Preview');
+  const questions = page.locator('#questions > li');
+  await expect(questions).toHaveCount(2);
+
+  // Nothing copied that is a picture: the button says so.
+  await page.evaluate(() => navigator.clipboard.writeText('just words'));
+  await questions.nth(0).getByRole('button', { name: 'Paste a picture into question 1' }).click();
+  await expect(page.locator('#toast')).toContainText('Nothing to paste');
+
+  // A copied picture (Copy image in the chat).
+  await page.evaluate(async () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 200, height: 120 });
+    canvas.getContext('2d')!.fillRect(0, 0, 200, 120);
+    const blob = await new Promise<Blob>(resolve => canvas.toBlob(b => resolve(b!), 'image/png'));
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+  });
+  await questions.nth(0).getByRole('button', { name: 'Paste a picture into question 1' }).click();
+  await expect(questions.nth(0).locator('.image')).toHaveCount(1);
+  expect(await questions.nth(0).locator('.image img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(200);
+
+  // Ctrl+V with the pointer on question 2: an SVG's code becomes its diagram.
+  await questions.nth(1).hover();
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData('text/plain', '<svg viewBox="0 0 300 150"><title>Pasted diagram</title></svg>');
+    document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(questions.nth(1).locator('.image input')).toHaveValue('Pasted diagram');
+  // Images stay with their questions' text: later tests use the same quiz, so take these away.
+  for (const n of [0, 1]) {
+    await questions.nth(n).getByRole('button', { name: 'Remove' }).click();
+    await expect(questions.nth(n).locator('.image')).toHaveCount(0);
+  }
+  await page.close();
+});
+
 test('code snippet tab copies Canvas HTML', async () => {
   const page = await openApp();
   await page.click('.view-tab[data-view="snippet"]');

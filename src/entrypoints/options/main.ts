@@ -8,7 +8,7 @@ import { isAddAnswer, mergeAdd, mergeRedo } from '@/lib/redo';
 import { $, applyPageTheme, downloadQuizZip, el, exportSummary, fillSelect, PAGE_THEME_KEY, pageTheme, questionCard, renderStatusBox, setupCodeThemeSelect, toast } from '@/lib/ui';
 import { showShortcut } from '@/lib/shortcut';
 import { EXAMPLES, exampleFor, exampleKey, exampleName } from '@/lib/examples';
-import { cleanSvg, IMAGE_DONE_KEY, IMAGE_HOSTS, IMAGE_WAIT_KEY, IMAGE_WAIT_MS, mayBeImage, readDrop, svgTitle, type ImageDone, type ImageKind, type PendingImage } from '@/lib/chat-image';
+import { cleanSvg, IMAGE_DONE_KEY, IMAGE_HOSTS, IMAGE_WAIT_KEY, IMAGE_WAIT_MS, mayBeImage, readDrop, svgTitle, type DraggedImage, type DropData, type ImageDone, type ImageKind, type PendingImage, type ReadPictureAnswer, type ReadPictureMessage } from '@/lib/chat-image';
 import { checkPicture, PICTURE_EXTENSION, readPicture } from '@/lib/picture';
 import { CLOSE_PANEL, isChatUrl, SITE_NAMES, PANEL_KEY, REDO_KEY, sourceTag, type ChatAnswer, type QuizSource, type InsertPromptMessage, type PanelQuiz, type PendingRedo, type PingMessage } from '@/lib/chat-quiz';
 import { openTry } from './try';
@@ -617,7 +617,12 @@ function renderPreview() {
       item.classList.add('awaiting-image');
     }
     acceptDrops(item, key, index);
-    head.append(el('span', { className: 'question-actions' }, edit, redo, add, remove));
+    const paste = el('button', { type: 'button', className: 'small paste-image', disabled: editing !== null });
+    paste.innerHTML = `${PASTE_ICON}<span>Paste</span>`;
+    paste.setAttribute('aria-label', `Paste a picture into question ${index + 1}`);
+    paste.title = 'Paste a picture or SVG diagram you copied (in the chat: Copy image). Or point here and press Ctrl+V.';
+    paste.addEventListener('click', () => void pasteImage(key, index));
+    head.append(el('span', { className: 'question-actions' }, edit, redo, add, paste, remove));
     if (attached.length) {
       head.after(el('div', { className: 'images' }, ...attached.map(imageCard)));
     }
@@ -882,6 +887,15 @@ function acceptDrops(item: HTMLElement, key: string, index: number) {
   let depth = 0;
   const takes = (event: DragEvent) => !draggingHere && editing === null && !!event.dataTransfer && mayBeImage(event.dataTransfer.types);
   item.dataset.dropLabel = `Drop to add it to question ${index + 1}`;
+  // Ctrl+V with the pointer on a question pastes there (see setupDrops).
+  item.addEventListener('pointerenter', () => {
+    pointedQuestion = { key, index };
+  });
+  item.addEventListener('pointerleave', () => {
+    if (pointedQuestion?.key === key) {
+      pointedQuestion = null;
+    }
+  });
   item.addEventListener('dragenter', event => {
     if (takes(event)) {
       event.preventDefault();
@@ -907,16 +921,68 @@ function acceptDrops(item: HTMLElement, key: string, index: number) {
     if (takes(event)) {
       event.preventDefault();
       event.stopPropagation();
-      void dropImage(event.dataTransfer!, key, index);
+      void takeImage(event.dataTransfer!, key, index, 'drop');
     }
   });
 }
 
-/** Puts what was dropped on a question there: from a chat, it replaces the chat's last one. */
-async function dropImage(transfer: DataTransfer, key: string, index: number) {
+/** The question under the pointer, for Ctrl+V. */
+let pointedQuestion: { key: string; index: number } | null = null;
+
+const PASTE_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="2.75" width="10" height="11.5" rx="2"/><path d="M6 2.75h4v1.5a.75.75 0 0 1-.75.75h-2.5A.75.75 0 0 1 6 4.25z"/><path d="M5.75 8.5h4.5M5.75 11h3"/></svg>';
+
+/** Pastes what was copied (a picture, an SVG, a picture's address) onto a question. */
+async function pasteImage(key: string, index: number) {
+  let items: ClipboardItem[];
+  try {
+    items = await navigator.clipboard.read();
+  } catch {
+    toast('The clipboard could not be read here. Point at the question and press Ctrl+V instead.');
+    return;
+  }
+  const texts: Record<string, string> = {};
+  const files: File[] = [];
+  for (const item of items) {
+    for (const type of item.types) {
+      const blob = await item.getType(type);
+      if (type.startsWith('image/')) {
+        files.push(new File([blob], `pasted.${PICTURE_EXTENSION[type] ?? 'png'}`, { type }));
+      } else if (type === 'text/plain' || type === 'text/html') {
+        texts[type] = await blob.text();
+      }
+    }
+  }
+  await takeImage({ types: [...Object.keys(texts), ...(files.length ? ['Files'] : [])], getData: type => texts[type] ?? '', files }, key, index, 'paste');
+}
+
+/** A picture's bytes from what a drop or paste carried; the chat beside the app reads what this page cannot. */
+async function pictureFrom(image: DraggedImage): Promise<{ blob: Blob; type: string }> {
+  if (image.data) {
+    return readPicture({ data: image.data });
+  }
+  if (image.url && chatTab) {
+    try {
+      const answer = (await chrome.tabs.sendMessage(chatTab.id, { type: 'qtiq:read-picture', url: image.url } satisfies ReadPictureMessage)) as ReadPictureAnswer | undefined;
+      if (answer?.data) {
+        return readPicture({ data: answer.data });
+      }
+    } catch {
+      // No chat beside the app, or an old copy of its script: fetch it from here.
+    }
+  }
+  if (image.url?.startsWith('blob:')) {
+    throw new Error('only the chat that made it can read it, and it is not beside the app. Copy the picture there and use Paste.');
+  }
+  return readPicture({ url: image.url });
+}
+
+/** Puts what was dropped or pasted on a question there: from a chat, it replaces the chat's last one. */
+async function takeImage(transfer: DropData, key: string, index: number, how: 'drop' | 'paste') {
   const dropped = readDrop(transfer);
   if (!dropped) {
-    toast('That is not a picture or an SVG diagram. Drag the picture itself, or its Add to question button.');
+    toast(how === 'paste'
+      ? 'Nothing to paste: copy a picture first (in the chat, Copy image), or the code of an SVG diagram.'
+      : 'That is not a picture or an SVG diagram. Drag the picture itself, or its Add to question button.');
     return;
   }
   if (!quiz?.questions[index] || questionKey(quiz.questions[index]) !== key) {
@@ -925,7 +991,7 @@ async function dropImage(transfer: DataTransfer, key: string, index: number) {
   let file: File;
   let alt = '';
   let kind: ImageKind = 'picture';
-  const site = 'file' in dropped ? 'your computer' : (dropped.site ?? chatTab?.site ?? 'the chat');
+  const site = 'file' in dropped ? (how === 'paste' ? 'the clipboard' : 'your computer') : (dropped.site ?? chatTab?.site ?? 'the chat');
   try {
     if ('file' in dropped) {
       const { blob, type } = await checkPicture(dropped.file);
@@ -944,7 +1010,7 @@ async function dropImage(transfer: DataTransfer, key: string, index: number) {
       kind = 'diagram';
       file = new File([svg], 'diagram.svg', { type: 'image/svg+xml' });
     } else {
-      const { blob, type } = await readPicture(dropped);
+      const { blob, type } = await pictureFrom(dropped);
       file = new File([blob], `picture.${PICTURE_EXTENSION[type] ?? 'png'}`, { type });
     }
     if (!('file' in dropped)) {
@@ -976,6 +1042,20 @@ async function dropImage(transfer: DataTransfer, key: string, index: number) {
 }
 
 function setupDrops() {
+  // Ctrl+V on a question (under the pointer, else the one waiting for an image) pastes a copied picture there.
+  addEventListener('paste', event => {
+    const target = event.target as HTMLElement | null;
+    if (event.defaultPrevented || !event.clipboardData || target?.closest('input, textarea, [contenteditable="true"], #pasteZone') || editing !== null || !quiz) {
+      return;
+    }
+    const waiting = imageWait && Date.now() - imageWait.at < IMAGE_WAIT_MS ? quiz.questions.findIndex(q => questionKey(q) === imageWait!.key) : -1;
+    const at = pointedQuestion ?? (waiting >= 0 ? { key: imageWait!.key, index: waiting } : null);
+    if (!at || !readDrop(event.clipboardData)) {
+      return;
+    }
+    event.preventDefault();
+    void takeImage(event.clipboardData, at.key, at.index, 'paste');
+  });
   addEventListener('dragstart', () => {
     draggingHere = true;
   });
@@ -1726,6 +1806,8 @@ function revalidate() {
 let library: SavedQuiz[] = [];
 /** Set in a tab's own sessionStorage once it has started: a reload is not a new tab. */
 const TAB_STARTED_KEY = 'qtiq:tab-started';
+/** Set in chrome.storage.session once the app has started in this browser session (cleared when Chrome or the extension restarts). */
+const SESSION_STARTED_KEY = 'qtiq:session-started';
 let keepTimer: number | undefined;
 
 /** Saves the quiz shown (after a pause), as its own entry; a different quiz gets a new one. */
@@ -1760,8 +1842,10 @@ async function keepNow() {
     && JSON.stringify(entry.madeBy) === JSON.stringify(draft.madeBy)) {
     return;
   }
+  // Only a change to the quiz itself moves it up the list: opening it, or a change of code style, does not.
+  const changed = !entry || unrelated || entry.json !== json || entry.name !== draft.quizName;
   library = withSaved(library, {
-    id: draft.savedId, title: quiz.title, questions: quiz.questions.length, json, name: draft.quizName, savedAt: Date.now(), setup,
+    id: draft.savedId, title: quiz.title, questions: quiz.questions.length, json, name: draft.quizName, savedAt: changed ? Date.now() : entry.savedAt, setup,
     ...(draft.madeBy ? { madeBy: draft.madeBy } : {}),
   });
   await saveLibrary(library);
@@ -2550,11 +2634,20 @@ async function init() {
   renderSaved();
   renderSavedNote();
   // A new tab starts a new quiz (the last one is in Saved). Not on a reload of the same tab, and not
-  // when the side panel hands its work to a tab (?continue). The side panel itself goes on as it was.
+  // when the side panel hands its work to a tab (?continue).
   const params = new URLSearchParams(location.search);
   const inTab = !!(await chrome.tabs?.getCurrent?.().catch(() => undefined));
   if (!inTab) {
     void tellPanelOpen();
+  }
+  // The panel's first opening in a browser session starts a new quiz too; reopened later, it goes on as it was.
+  const firstInSession = typeof chrome !== 'undefined' && !!chrome.storage?.session
+    && !(await chrome.storage.session.get(SESSION_STARTED_KEY))[SESSION_STARTED_KEY];
+  if (firstInSession) {
+    await chrome.storage.session.set({ [SESSION_STARTED_KEY]: Date.now() });
+  }
+  if (!inTab && firstInSession && (draft.json.trim() || draft.title.trim())) {
+    await startNew(quiz && draft.keep ? 'A new session, a new quiz. Your last one is in Saved: Open goes on with it.' : 'A new quiz.');
   }
   if (inTab && !sessionStorage.getItem(TAB_STARTED_KEY)) {
     sessionStorage.setItem(TAB_STARTED_KEY, '1');

@@ -1,4 +1,4 @@
-import { cleanSvg, IMAGE_DONE_KEY, IMAGE_WAIT_KEY, IMAGE_WAIT_MS, svgTitle, type ChatImageAnswer, type ChatImageMessage, type ImageDone, type PendingImage } from '@/lib/chat-image';
+import { cleanSvg, IMAGE_DONE_KEY, IMAGE_WAIT_KEY, IMAGE_WAIT_MS, svgTitle, type ChatImageAnswer, type ChatImageMessage, type ImageDone, type PanelOpenMessage, type PendingImage } from '@/lib/chat-image';
 import { CLOSE_PANEL, isChatUrl, PANEL_KEY, type PanelQuiz, type ViewQuizMessage } from '@/lib/chat-quiz';
 import { addImage, listImages, removeImage } from '@/lib/images';
 import { PICTURE_EXTENSION, readPicture } from '@/lib/picture';
@@ -161,8 +161,13 @@ export default defineBackground(() => {
     }
   });
 
-  chrome.runtime.onMessage.addListener((message: ChatImageMessage | { type: 'qtiq:open-panel' }, sender, reply: (answer: ChatImageAnswer) => void) => {
+  chrome.runtime.onMessage.addListener((message: ChatImageMessage | PanelOpenMessage | { type: 'qtiq:open-panel' }, sender, reply: (answer: ChatImageAnswer | boolean) => void) => {
     const tabId = sender.tab?.id;
+    if (message?.type === 'qtiq:panel-open') {
+      // A chat page shows its drag handles only while the app is beside it.
+      reply(tabId !== undefined && openPanels.has(tabId));
+      return undefined;
+    }
     if (message?.type === 'qtiq:open-panel' && tabId !== undefined) {
       // Sent straight from a click on the chat page: Chrome opens the panel only then.
       openPanel(tabId);

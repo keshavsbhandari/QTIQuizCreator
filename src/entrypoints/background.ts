@@ -1,6 +1,7 @@
-import { cleanSvg, IMAGE_DONE_KEY, IMAGE_WAIT_KEY, IMAGE_WAIT_MS, sniffImageType, svgTitle, type ChatImageAnswer, type ChatImageMessage, type ImageDone, type PendingImage } from '@/lib/chat-image';
+import { cleanSvg, IMAGE_DONE_KEY, IMAGE_WAIT_KEY, IMAGE_WAIT_MS, svgTitle, type ChatImageAnswer, type ChatImageMessage, type ImageDone, type PendingImage } from '@/lib/chat-image';
 import { CLOSE_PANEL, isChatUrl, PANEL_KEY, type PanelQuiz, type ViewQuizMessage } from '@/lib/chat-quiz';
-import { addImage, IMAGE_TYPES, listImages, MAX_IMAGE_BYTES, removeImage } from '@/lib/images';
+import { addImage, listImages, removeImage } from '@/lib/images';
+import { PICTURE_EXTENSION, readPicture } from '@/lib/picture';
 import { CANVAS_HOSTS_KEY, syncCanvasScripts } from '@/lib/canvas/hosts';
 
 // The app opens in Chrome's side panel: from the toolbar icon, the keyboard shortcut, or
@@ -192,44 +193,6 @@ export default defineBackground(() => {
 
 // ---- a picture or diagram from the chat, for the question that asked for it ----
 
-/** Pictures past the size limit become a JPEG of at most 2000 pixels a side. */
-async function shrink(blob: Blob): Promise<Blob> {
-  const bitmap = await createImageBitmap(blob);
-  const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
-  const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));
-  const context = canvas.getContext('2d')!;
-  context.fillStyle = '#fff';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  return canvas.convertToBlob({ type: 'image/jpeg', quality: 0.88 });
-}
-
-async function readPicture(message: ChatImageMessage): Promise<{ blob: Blob; type: string }> {
-  let blob: Blob;
-  if (message.data?.startsWith('data:image/')) {
-    blob = await (await fetch(message.data)).blob();
-  } else if (message.url && /^https:\/\//.test(message.url)) {
-    // Another site's picture: the extension may fetch it once it is allowed to (see IMAGE_HOSTS).
-    const response = await fetch(message.url, { credentials: 'include' }).catch(() => null);
-    if (!response?.ok) {
-      throw new Error('could not download the picture. Save it from the chat and use Upload a picture.');
-    }
-    blob = await response.blob();
-  } else {
-    throw new Error('the chat page did not send the picture.');
-  }
-  const type = sniffImageType(new Uint8Array(await blob.slice(0, 256).arrayBuffer()));
-  if (!type || !IMAGE_TYPES.includes(type)) {
-    throw new Error('that is not a picture this app can use.');
-  }
-  if (blob.size > MAX_IMAGE_BYTES && type !== 'image/svg+xml') {
-    return { blob: await shrink(blob), type: 'image/jpeg' };
-  }
-  return { blob: new Blob([blob], { type }), type };
-}
-
-const EXTENSION: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg' };
-
 async function takeChatImage(message: ChatImageMessage): Promise<ChatImageAnswer> {
   const wait = (await chrome.storage.session.get(IMAGE_WAIT_KEY))[IMAGE_WAIT_KEY] as PendingImage | undefined;
   if (!wait || Date.now() - wait.at > IMAGE_WAIT_MS) {
@@ -246,7 +209,7 @@ async function takeChatImage(message: ChatImageMessage): Promise<ChatImageAnswer
       file = new File([svg], 'diagram.svg', { type: 'image/svg+xml' });
     } else {
       const { blob, type } = await readPicture(message);
-      file = new File([blob], `picture.${EXTENSION[type] ?? 'png'}`, { type });
+      file = new File([blob], `picture.${PICTURE_EXTENSION[type] ?? 'png'}`, { type });
     }
     // The newest one from the chat replaces the one before; pictures the teacher uploaded stay.
     for (const old of (await listImages()).filter(image => image.questionKey === wait.key && image.source === 'chat')) {

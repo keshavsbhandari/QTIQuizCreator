@@ -3382,3 +3382,32 @@ qqc-interactive {
   flex: none;
   width: auto;
 }
+
+/* ---- a picture or diagram dragged onto a question ---- */
+
+/* The question the chat is making an image for: the place to drop it, if it does not come by itself. */
+.question.awaiting-image {
+  border-color: color-mix(in srgb, var(--brand) 45%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 12%, transparent);
+}
+
+.question.drop-here {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 30%, transparent);
+}
+
+.question.drop-here::after {
+  content: attr(data-drop-label);
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  border: 2px dashed var(--brand);
+  background: color-mix(in srgb, var(--tint) 88%, transparent);
+  color: var(--brand);
+  font-size: 15px;
+  font-weight: 700;
+  pointer-events: none;
+}

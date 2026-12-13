@@ -1,4 +1,4 @@
-import { bandCounts, buildPrompt, chatLink, DEFAULT_PROMPT_FIELDS, MAX_PROMPT_URL, openCount, pickDifficulty, setBand, splitDifficulty, WAIT_FOR_MATERIAL, WAIT_FOR_TEXT, buildPromptParts, GUIDES_HEADING, imagesFor, QUESTION_KINDS, type PromptFields } from './prompt';
+import { bandCounts, cleanPlan, planFromSettings, planShape, usesPlan, type PlanRow, buildPrompt, chatLink, DEFAULT_PROMPT_FIELDS, MAX_PROMPT_URL, openCount, pickDifficulty, setBand, splitDifficulty, WAIT_FOR_MATERIAL, WAIT_FOR_TEXT, buildPromptParts, GUIDES_HEADING, imagesFor, QUESTION_KINDS, type PromptFields } from './prompt';
 import { cleanDraft, DEFAULT_DRAFT } from './storage';
 
 const build = (changes: Partial<PromptFields>) => buildPrompt({ ...DEFAULT_PROMPT_FIELDS, ...changes });
@@ -294,5 +294,71 @@ describe('open-ended questions', () => {
     expect(prompt).toContain('Write a multiple-choice quiz');
     expect(prompt).toContain('Number of questions: 10\nOptions per question: 4');
     expect(prompt).not.toContain('open-ended');
+  });
+});
+
+describe('the question plan', () => {
+  const fields = (changes: Partial<PromptFields> = {}): PromptFields => ({ ...structuredClone(DEFAULT_PROMPT_FIELDS), ...changes });
+
+  it('starts from the settings: the count, recall first, the kinds in turn, open-ended last', () => {
+    const plan = planFromSettings(fields({ numQuestions: '10', difficulty: 'balanced', kinds: ['concepts', 'code-output', 'open'], numOpen: '2', openLength: 'essay' }));
+    expect(plan).toHaveLength(10);
+    expect(plan.map(row => row.band)).toEqual(['recall', 'recall', 'recall', 'conceptual', 'conceptual', 'conceptual', 'conceptual', 'conceptual', 'challenging', 'challenging']);
+    expect(plan.slice(0, 4).map(row => row.kind)).toEqual(['concepts', 'code-output', 'concepts', 'code-output']);
+    expect(plan.map(row => row.format)).toEqual([...Array(8).fill('options'), 'essay', 'essay']);
+    // A written answer goes to a question about ideas, not to one about what code prints.
+    expect(plan.slice(8).map(row => row.kind)).toEqual(['concepts', 'concepts']);
+    expect(plan.every(row => row.note === '')).toBe(true);
+  });
+
+  it('adds up to its count, difficulty mix, open-ended questions and kinds', () => {
+    const plan: PlanRow[] = [
+      { kind: 'math', band: 'recall', format: 'options', note: '' },
+      { kind: 'compare', band: 'challenging', format: 'essay', note: '' },
+      { kind: 'math', band: 'challenging', format: 'short', note: '' },
+    ];
+    expect(planShape(plan)).toEqual({ questions: 3, bands: [1, 0, 2], open: 2, kinds: ['math', 'compare', 'open'] });
+  });
+
+  it('sets the prompt only while it is on and has questions', () => {
+    const plan: PlanRow[] = [
+      { kind: 'definitions', band: 'recall', format: 'options', note: '  Newton’s   first law ' },
+      { kind: 'compare', band: 'challenging', format: 'essay', note: '' },
+    ];
+    expect(usesPlan({ planOn: false, plan })).toBe(false);
+    expect(usesPlan({ planOn: true, plan: [] })).toBe(false);
+    const off = build({ planOn: false, plan, numQuestions: '10' });
+    expect(off).toContain('Number of questions: 10');
+    expect(off).not.toContain('Plan, in this order:');
+
+    const on = build({ planOn: true, plan, numQuestions: '10', kinds: ['concepts'] });
+    expect(on).toContain('Write a quiz of multiple-choice and open-ended questions');
+    expect(on).toContain('Number of questions: 2 (1 open-ended, 1 multiple choice)');
+    expect(on).toContain('Plan, in this order:\n1. recall, definitions: Newton’s first law\n2. challenging, compare and contrast, essay');
+    expect(on).toContain('Essay: 3 to 5 paragraphs');
+    expect(on).not.toContain('Short answer:');
+    // The kinds the plan uses are described, not the ones in the settings; no mixed difficulty list.
+    expect(on).toContain('The kinds in the plan:\n- Definition questions');
+    expect(on).toContain('- Comparison questions');
+    expect(on).not.toContain('Concept questions');
+    expect(on).not.toContain('Difficulty:');
+    expect(on).toContain('An open-ended question has "answer"');
+  });
+
+  it('is read back safely: rows that make no sense are dropped, and it is off without rows', () => {
+    const raw = [
+      { kind: 'concepts', band: 'recall', format: 'options', note: 'ok' },
+      { kind: 'open', band: 'recall', format: 'short', note: '' },
+      { kind: 'concepts', band: 'hard', format: 'options', note: '' },
+      { kind: 'concepts', band: 'recall', format: 'options', note: 7 },
+      null,
+      { kind: 'concepts', band: 'recall', format: 'options', note: 'x'.repeat(400) },
+    ];
+    const plan = cleanPlan(raw);
+    expect(plan.map(row => row.note.length)).toEqual([2, 0, 300]);
+    expect(cleanPlan('nope')).toEqual([]);
+    expect(cleanDraft({ ...DEFAULT_DRAFT, planOn: true, plan: [] }).planOn).toBe(false);
+    expect(cleanDraft({ ...DEFAULT_DRAFT, planOn: true, plan: raw as PlanRow[] }).plan).toHaveLength(3);
+    expect(cleanDraft({ ...DEFAULT_DRAFT, planOn: 'yes' as unknown as boolean, plan: raw as PlanRow[] }).planOn).toBe(false);
   });
 });

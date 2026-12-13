@@ -75,6 +75,13 @@ export interface PromptFields {
   numOpen: string;
   /** How long an open-ended answer is. */
   openLength: OpenLength;
+  /**
+   * Whether the teacher's own plan sets the quiz question by question. While it does, the question
+   * count, difficulty mix, kinds and open-ended count all come from it (see planShape).
+   */
+  planOn: boolean;
+  /** The plan, kept while it is off so turning it on again brings it back. */
+  plan: PlanRow[];
   /** Whether the chat adds images to the questions where they help (see imageGuide). */
   images: ImageMode;
   /** Programming language for code questions (an id from LANGUAGES). */
@@ -98,6 +105,8 @@ export const DEFAULT_PROMPT_FIELDS: PromptFields = {
   kinds: ['concepts', 'scenario'],
   numOpen: '2',
   openLength: 'short',
+  planOn: false,
+  plan: [],
   images: 'none',
   codeLanguage: 'python',
   quizLanguage: 'English',
@@ -105,15 +114,91 @@ export const DEFAULT_PROMPT_FIELDS: PromptFields = {
 };
 
 /** The fields a saved preset keeps: everything except what changes every quiz. */
-export const PRESET_FIELDS = ['source', 'numQuestions', 'numOptions', 'difficulty', 'customMix', 'level', 'kinds', 'numOpen', 'openLength', 'images', 'codeLanguage', 'quizLanguage', 'extra'] as const;
+export const PRESET_FIELDS = ['source', 'numQuestions', 'numOptions', 'difficulty', 'customMix', 'level', 'kinds', 'numOpen', 'openLength', 'planOn', 'plan', 'images', 'codeLanguage', 'quizLanguage', 'extra'] as const;
 export type PresetValues = Pick<PromptFields, (typeof PRESET_FIELDS)[number]>;
 
 /** Fields newer than some saved presets and the examples: loading one that lacks them puts these back. */
-export const NEWER_FIELDS = (): Pick<PromptFields, 'customMix' | 'numOpen' | 'openLength'> => ({
+export const NEWER_FIELDS = (): Pick<PromptFields, 'customMix' | 'numOpen' | 'openLength' | 'planOn' | 'plan'> => ({
   customMix: [...DEFAULT_PROMPT_FIELDS.customMix],
   numOpen: DEFAULT_PROMPT_FIELDS.numOpen,
   openLength: DEFAULT_PROMPT_FIELDS.openLength,
+  planOn: false,
+  plan: [],
 });
+
+// ---- the plan: the quiz question by question ----
+
+export type Band = 'recall' | 'conceptual' | 'challenging';
+/** A question with options, or one answered in writing: a short answer or an essay. */
+export type Format = 'options' | OpenLength;
+
+/** One planned question: its kind, how hard it is, how it is answered, and what it should test. */
+export interface PlanRow {
+  kind: QuestionKind;
+  band: Band;
+  format: Format;
+  /** What the question should test or be about, in a few words (optional). */
+  note: string;
+}
+
+export const BANDS: Band[] = ['recall', 'conceptual', 'challenging'];
+export const FORMATS: Format[] = ['options', 'short', 'essay'];
+/** Most questions a plan holds, as the question count. */
+export const MAX_PLAN = 100;
+/** A plan's kinds: every kind but open-ended, which a row's format says instead. */
+export const PLAN_KINDS = QUESTION_KINDS.filter(kind => kind.value !== 'open');
+
+/**
+ * The plan the settings describe, to start from: the question count, recall first and challenging
+ * last as the difficulty mix says, the chosen kinds in turn, and the open-ended questions at the end.
+ */
+export function planFromSettings(fields: PromptFields): PlanRow[] {
+  const n = clampCount(fields.numQuestions, 10, 1, MAX_PLAN);
+  const [recall, conceptual] = splitDifficulty(n, fields.difficulty, fields.customMix);
+  const open = openCount(fields, n);
+  const chosen = fields.kinds.filter(kind => kind !== 'open');
+  const kinds: QuestionKind[] = chosen.length ? chosen : ['concepts'];
+  // A written answer suits a question about ideas more than, say, one about what code prints.
+  const ideas = kinds.filter(kind => QUESTION_KINDS.find(k => k.value === kind)?.group === 'Ideas and words');
+  const writtenKinds: QuestionKind[] = ideas.length ? ideas : ['concepts'];
+  return Array.from({ length: n }, (_, i) => {
+    const written = i >= n - open;
+    return {
+      kind: written ? writtenKinds[(i - (n - open)) % writtenKinds.length]! : kinds[i % kinds.length]!,
+      band: i < recall ? 'recall' : i < recall + conceptual ? 'conceptual' : 'challenging',
+      format: written ? fields.openLength : 'options',
+      note: '',
+    };
+  });
+}
+
+/** What a plan adds up to: the count, the difficulty mix, the open-ended count and the kinds it uses. */
+export function planShape(plan: readonly PlanRow[]): { questions: number; bands: [number, number, number]; open: number; kinds: QuestionKind[] } {
+  const bands: [number, number, number] = [0, 0, 0];
+  for (const row of plan) {
+    bands[BANDS.indexOf(row.band)]!++;
+  }
+  const kinds = [...new Set(plan.map(row => row.kind))];
+  const open = plan.filter(row => row.format !== 'options').length;
+  return { questions: plan.length, bands, open, kinds: open ? [...kinds, 'open'] : kinds };
+}
+
+/** A plan read back from storage or a file: rows that make no sense are dropped, notes kept short. */
+export function cleanPlan(raw: unknown): PlanRow[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw.slice(0, MAX_PLAN).flatMap(row => {
+    const { kind, band, format, note } = (row ?? {}) as Partial<Record<keyof PlanRow, unknown>>;
+    if (!PLAN_KINDS.some(k => k.value === kind) || !BANDS.includes(band as Band) || !FORMATS.includes(format as Format)) {
+      return [];
+    }
+    return [{ kind: kind as QuestionKind, band: band as Band, format: format as Format, note: typeof note === 'string' ? note.slice(0, 300) : '' }];
+  });
+}
+
+/** Whether the plan sets the quiz: it is on and has questions. */
+export const usesPlan = (fields: Pick<PromptFields, 'planOn' | 'plan'>) => !!fields.planOn && Array.isArray(fields.plan) && fields.plan.length > 0;
 
 export const QUIZ_LANGUAGES = [
   'English', 'Spanish', 'French', 'German', 'Portuguese', 'Italian', 'Hindi', 'Nepali', 'Bengali', 'Urdu',
@@ -206,6 +291,12 @@ export function openCount(fields: Pick<PromptFields, 'kinds' | 'numOpen'>, quest
   return fields.kinds.includes('open') ? Math.min(questions, clampCount(fields.numOpen, 2, 1, 100)) : 0;
 }
 
+/** The plan's own way of saying how a written question is answered (the format legend). */
+const FORMAT_LEGEND: Record<OpenLength, string> = {
+  short: 'Short answer: 2 to 5 sentences, no options; give "answer": a model answer, or the points a full answer makes.',
+  essay: 'Essay: 3 to 5 paragraphs that explain, argue or analyse, no options; give "answer": the points a full answer makes, one per line (separated by \\n).',
+};
+
 const OPEN_LINES: Record<OpenLength, string> = {
   short: 'a short written answer (2 to 5 sentences) with no options; in place of "options", give "answer": a model answer, or the points a full answer makes, for grading by hand.',
   essay: 'an essay (3 to 5 paragraphs) that explains, argues or analyses, with no options; in place of "options", give "answer": the points a full answer makes, one per line (separated by \\n), for grading by hand.',
@@ -243,6 +334,23 @@ function kindLines(kinds: QuestionKind[], language: string, open: { count: numbe
   };
   const chosen = kinds.length ? kinds : DEFAULT_PROMPT_FIELDS.kinds;
   return chosen.map(kind => `- ${lines[kind]}`);
+}
+
+/** The plan in the prompt: one short line per question, then what its words mean. */
+function planSection(plan: readonly PlanRow[]): string {
+  const label = (kind: QuestionKind) => QUESTION_KINDS.find(k => k.value === kind)?.label ?? kind;
+  const rows = plan.map((row, i) => {
+    const parts = [row.band, label(row.kind), ...(row.format === 'options' ? [] : [row.format === 'essay' ? 'essay' : 'short answer'])];
+    const note = row.note.trim().replace(/\s+/g, ' ');
+    return `${i + 1}. ${parts.join(', ')}${note ? `: ${note}` : ''}`;
+  });
+  const formats = (['short', 'essay'] as const).filter(format => plan.some(row => row.format === format)).map(format => FORMAT_LEGEND[format]);
+  return [
+    'Plan, in this order:',
+    ...rows,
+    'Recall: facts from the material. Conceptual: explain, compare, apply. Challenging: multi-step reasoning, edge cases, misconceptions.',
+    ...formats,
+  ].join('\n');
 }
 
 /** The guides' heading: the app splits the prompt here to fold the guides away. */
@@ -314,11 +422,13 @@ export function buildPrompt(fields: PromptFields): string {
 export function buildPromptParts(fields: PromptFields): { request: string; guides: string } {
   const title = fields.title.trim() || 'Your quiz title';
   const description = fields.description.trim() || 'A short description for students';
-  const questions = clampCount(fields.numQuestions, 10, 1, 100);
+  const plan = usesPlan(fields) ? fields.plan : null;
+  const shape = plan ? planShape(plan) : null;
+  const questions = shape ? shape.questions : clampCount(fields.numQuestions, 10, 1, 100);
   const optionCount = clampCount(fields.numOptions, 4, 2, 10);
-  const [recall, conceptual, challenging] = splitDifficulty(questions, fields.difficulty, fields.customMix);
-  const kinds = fields.kinds.length ? fields.kinds : DEFAULT_PROMPT_FIELDS.kinds;
-  const open = openCount({ kinds, numOpen: fields.numOpen ?? DEFAULT_PROMPT_FIELDS.numOpen }, questions);
+  const [recall, conceptual, challenging] = shape ? shape.bands : splitDifficulty(questions, fields.difficulty, fields.customMix);
+  const kinds = shape ? shape.kinds : fields.kinds.length ? fields.kinds : DEFAULT_PROMPT_FIELDS.kinds;
+  const open = shape ? shape.open : openCount({ kinds, numOpen: fields.numOpen ?? DEFAULT_PROMPT_FIELDS.numOpen }, questions);
   const withOptions = questions - open;
   const hasCode = kinds.some(kind => CODE_KINDS.includes(kind));
   const images = imagesFor({ images: fields.images ?? 'none', kinds });
@@ -353,13 +463,13 @@ Title: ${title}
 Description: ${description}${fields.focus.trim() ? `\nFocus on: ${fields.focus.trim()}` : ''}
 ${counts}
 
-Difficulty:
+${plan ? planSection(plan) : `Difficulty:
 - ${recall} recall question${recall === 1 ? '' : 's'} (facts and terms straight from the material)
 - ${conceptual} conceptual question${conceptual === 1 ? '' : 's'} (explain, compare, apply)
 - ${challenging} challenging question${challenging === 1 ? '' : 's'} (multi-step reasoning, edge cases, common misconceptions)
 
 Kinds of questions (mix them across the quiz):
-${kindLines(kinds, fields.codeLanguage, { count: open, length: fields.openLength ?? 'short' }).join('\n')}`);
+${kindLines(kinds, fields.codeLanguage, { count: open, length: fields.openLength ?? 'short' }).join('\n')}`}${plan ? `\n\nThe kinds in the plan:\n${kindLines(kinds.filter(kind => kind !== 'open'), fields.codeLanguage, { count: 0, length: 'short' }).join('\n')}` : ''}`);
 
   if (!english) {
     parts.push(`Language: write all quiz text (title, description, questions, options, feedback) in ${fields.quizLanguage}. ` +

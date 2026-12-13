@@ -97,8 +97,16 @@
 
             <fieldset class="group">
               <legend>Questions</legend>
+              <div class="field">
+                <span class="label" id="planLabel">Plan</span>
+                <div class="segmented" role="radiogroup" aria-labelledby="planLabel">
+                  <label title="From the count, difficulty and kinds below"><input type="radio" name="planOn" value="auto" /><span>The AI mixes them</span></label>
+                  <label title="Each question’s kind, difficulty, format and what it tests"><input type="radio" name="planOn" value="mine" /><span>My own plan</span></label>
+                </div>
+                <p class="fine plan-summary" id="planSummary" hidden><span></span> <button type="button" class="small" id="editPlan">Edit plan</button></p>
+              </div>
               <div class="row">
-                <div class="field">
+                <div class="field" id="numQuestionsField">
                   <label for="numQuestions">How many</label>
                   <input id="numQuestions" type="number" min="1" max="100" />
                 </div>
@@ -111,7 +119,7 @@
                   <input id="numOptions" type="number" min="2" max="10" />
                 </div>
               </div>
-              <div class="field">
+              <div class="field" id="difficultyField">
                 <span class="label" id="difficultyLabel">Difficulty</span>
                 <div class="segmented" role="radiogroup" aria-labelledby="difficultyLabel">
                   <label><input type="radio" name="difficulty" value="recall" /><span>Mostly recall</span></label>
@@ -156,6 +164,7 @@
 
             <fieldset class="group">
               <legend>Kinds of questions</legend>
+              <p class="fine" id="kindsFromPlan" hidden>Set question by question in your plan.</p>
               <div id="kindChips" class="kind-groups"></div>
               <div class="field" id="openLengthField" hidden>
                 <span class="label" id="openLengthLabel">Open-ended answers</span>
@@ -164,7 +173,7 @@
                   <label title="A few paragraphs, with the points a full answer makes"><input type="radio" name="openLength" value="essay" /><span>Essays</span></label>
                 </div>
               </div>
-              <p class="fine">More than one kind mixes them across the quiz. Something else in mind? Say it under Extra.</p>
+              <p class="fine" id="kindsNote">More than one kind mixes them across the quiz. Something else in mind? Say it under Extra.</p>
               <div class="row">
                 <div class="field" id="codeLanguageField">
                   <label for="codeLanguage">Code language</label>

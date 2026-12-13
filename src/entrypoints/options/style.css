@@ -2244,6 +2244,10 @@ select.code-tool {
   --k-choice: #7c3aed;
   --k-kind: #15803d;
   --k-lang: #0e7490;
+  --k-written: #be185d;
+  --band-recall: #0f9f6e;
+  --band-conceptual: #d97706;
+  --band-challenging: #e11d48;
 }
 
 :root[data-theme='dark'] {
@@ -2252,6 +2256,10 @@ select.code-tool {
   --k-choice: #c4b5fd;
   --k-kind: #86efac;
   --k-lang: #67e8f9;
+  --k-written: #f9a8d4;
+  --band-recall: #6ee7b7;
+  --band-conceptual: #fcd34d;
+  --band-challenging: #fda4af;
 }
 
 .write-mode {
@@ -2594,6 +2602,7 @@ button.slot-option[aria-selected='true']::after {
   content: 'current';
   position: absolute;
   right: 10px;
+  top: 8px;
   font-size: 10.5px;
   color: var(--faint);
 }
@@ -3520,4 +3529,239 @@ button.paste-image svg {
   flex: none;
   width: 14px;
   height: 14px;
+}
+
+/* ---- the question plan: the quiz question by question, in a dialog like Try it ---- */
+/* Each question reads as one sentence, its parts colored like the config.md slots:
+   "Recall question: concepts, with 4 options. Tests · · ·." */
+dialog.plan-dialog {
+  width: min(760px, calc(100vw - 16px));
+  height: min(88vh, 900px);
+}
+
+dialog.plan-dialog .try-title {
+  min-width: 0;
+}
+
+dialog.plan-dialog .try-title .fine {
+  white-space: normal;
+}
+
+/* The difficulty mix as one thin bar under the title. */
+.plan-bar {
+  display: flex;
+  gap: 2px;
+  width: min(260px, 100%);
+  height: 5px;
+  margin-top: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.plan-bar-part {
+  flex: 0 0 0;
+  min-width: 0;
+  background: var(--band);
+  transition: flex-grow 0.35s var(--spring);
+}
+
+.plan-bar-part {
+  min-width: 4px;
+}
+
+.plan-row.recall, .plan-bar-part.recall, .slot.band.recall { --band: var(--band-recall); }
+.plan-row.conceptual, .plan-bar-part.conceptual, .slot.band.conceptual { --band: var(--band-conceptual); }
+.plan-row.challenging, .plan-bar-part.challenging, .slot.band.challenging { --band: var(--band-challenging); }
+
+.plan-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 18px 20px;
+}
+
+.plan-hint {
+  margin: 0 0 12px;
+}
+
+.plan-rows {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 10px 10px 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--edge) 70%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--field) 55%, transparent);
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+
+/* A thin stripe in the question's difficulty color down its left edge. */
+.plan-row::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--band);
+}
+
+.plan-row:hover,
+.plan-row:focus-within {
+  border-color: var(--edge);
+  background: var(--field);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.05);
+}
+
+.plan-num {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--band) 14%, transparent);
+  color: color-mix(in srgb, var(--band) 75%, var(--fg));
+  font: 700 12px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-line {
+  margin: 0;
+  padding-top: 2px;
+  color: var(--soft);
+  font-size: 14px;
+  line-height: 1.85;
+}
+
+.plan-line .slot {
+  font-size: 13.5px;
+}
+
+.slot.band { --k: var(--band); }
+.slot.written { --k: var(--k-written); }
+
+/* No arrows: the color says it can be clicked, the menu says the rest. */
+.plan-line .slot.choice::after,
+.plan-line .slot.lang::after,
+.plan-line .slot.band::after {
+  display: none;
+}
+
+/* The note: three colored dots until something is written. */
+.slot.plan-note {
+  min-width: 2.2em;
+}
+
+.slot.plan-note:empty::before {
+  font-style: normal;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: var(--k);
+}
+
+/* One quiet ⋯ per row: move, copy or remove. */
+button.plan-more {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--faint);
+  font-size: 16px;
+  letter-spacing: 0;
+  opacity: 0.6;
+  transition: opacity 0.15s, background 0.15s, color 0.15s;
+}
+
+.plan-row:hover button.plan-more,
+.plan-row:focus-within button.plan-more,
+button.plan-more[aria-expanded='true'] {
+  opacity: 1;
+}
+
+button.plan-more:hover:not(:disabled),
+button.plan-more[aria-expanded='true'] {
+  background: var(--tint);
+  color: var(--fg);
+}
+
+button.plan-close {
+  width: 30px;
+  padding: 0;
+}
+
+button.plan-add {
+  width: 100%;
+  height: 40px;
+  margin-top: 8px;
+  border: 1.5px dashed var(--edge);
+  border-radius: 14px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--soft);
+}
+
+button.plan-add:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--brand) 50%, transparent);
+  color: var(--brand);
+  background: var(--tint);
+}
+
+dialog.plan-dialog .try-foot button.small {
+  white-space: nowrap;
+}
+
+/* A slot menu inside the dialog sits over its rows. */
+dialog .slot-menu {
+  z-index: 10;
+}
+
+@media (max-width: 520px) {
+  dialog.plan-dialog .try-foot > .fine {
+    display: none;
+  }
+
+  dialog.plan-dialog .try-foot {
+    justify-content: space-between;
+  }
+
+  .plan-body {
+    padding: 12px 10px 16px;
+  }
+
+  .plan-row {
+    grid-template-columns: 24px minmax(0, 1fr) 28px;
+    gap: 8px;
+    padding-right: 6px;
+  }
+}
+
+.plan-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.plan-summary > span {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+/* What the plan adds up to, on its own line under "Plan: my own … Edit plan". */
+.md-comment.md-plan-summary {
+  display: block;
+  margin: 2px 0 0;
 }

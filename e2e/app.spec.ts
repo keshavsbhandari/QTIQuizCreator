@@ -261,6 +261,9 @@ test('step 1 choices change the prompt and can be saved', async () => {
   await expect(page.locator('input[name="difficulty"][value="recall"]')).toBeChecked();
   await expect(page.locator('#deletePreset')).toBeHidden();
   await expect(prompt).toContainText('organelle functions');
+  // It comes with its own plan, question by question.
+  await expect(page.locator('input[name="planOn"][value="mine"]')).toBeChecked();
+  await expect(prompt).toContainText('Plan, in this order:');
   // Saving it under a name of your own keeps its settings.
   await page.click('#savePreset');
   await expect(page.locator('#presetName')).toHaveValue('Biology quiz');
@@ -271,6 +274,7 @@ test('step 1 choices change the prompt and can be saved', async () => {
   await page.fill('#focus', '');
 
   // Put step 1 back for the tests that follow.
+  await choose('planOn', 'auto');
   await choose('source', 'files');
   await choose('difficulty', 'balanced');
   await choose('level', 'intro');
@@ -1065,6 +1069,114 @@ test('a custom difficulty mix and open-ended questions (how many, short or essay
   await expect(page.locator('#openLengthField')).toBeHidden();
   await expect(prompt).toContainText('Write a multiple-choice quiz');
   await page.evaluate(() => chrome.storage.local.remove('qtiq:draft'));
+  await page.close();
+});
+
+test('a question plan: made from the settings, edited row by row, the source of the prompt while on, and in every example', async () => {
+  const page = await openApp();
+  await page.evaluate(() => chrome.storage.local.remove('qtiq:draft'));
+  await page.reload();
+  await expect(page.locator('body[data-ready="true"]')).toBeVisible();
+  await show(page, 'Build');
+  await page.locator('.write-mode button[data-mode="doc"]').click();
+  const doc = page.locator('#docView');
+  const prompt = page.locator('#promptText');
+  await page.locator('.more', { hasText: 'See and edit the prompt' }).locator('> summary').click();
+  await expect(doc.getByRole('button', { name: /^Question plan:/ })).toHaveText('the AI mixes them');
+
+  // Turned on, it opens filled in from the settings: 10 questions, recall first.
+  await doc.getByRole('button', { name: /^Question plan:/ }).click();
+  await page.getByRole('option', { name: /my own/ }).click();
+  const dialog = page.locator('dialog.plan-dialog');
+  await expect(dialog).toBeVisible();
+  const rows = dialog.locator('.plan-row');
+  await expect(rows).toHaveCount(10);
+  await expect(dialog.locator('.try-title .fine')).toHaveText('10 questions · 3 recall · 5 conceptual · 2 challenging');
+  // Each question reads as a sentence; its colored words open menus, its dots take a note.
+  await expect(rows.first().locator('.plan-line')).toHaveText('Recall question: concepts, with 4 options. Tests .');
+  await expect(rows.nth(9).locator('.plan-line')).toContainText('Challenging question:');
+  await expect(dialog.getByRole('textbox', { name: 'Question 10: what it should test' })).toBeEmpty();
+
+  // Each row is edited in place; the summary and the prompt follow.
+  await dialog.getByRole('button', { name: /^Question 10: answered/ }).click();
+  await dialog.getByRole('option', { name: /as an essay/ }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /^Question 10: answered/ })).toBeFocused();
+  await dialog.getByRole('button', { name: /^Question 10: kind/ }).click();
+  // Escape closes the menu, not the plan.
+  await page.keyboard.press('Escape');
+  await expect(dialog.getByRole('listbox')).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: /^Question 10: kind/ }).click();
+  await dialog.getByRole('option', { name: /compare and contrast/ }).click();
+  await dialog.getByRole('textbox', { name: 'Question 10: what it should test' }).fill('recursion vs a loop');
+  await expect(rows.nth(9).locator('.plan-line')).toHaveText('Challenging question: compare and contrast, as an essay. Tests recursion vs a loop.');
+  await expect(dialog.locator('.try-title .fine')).toHaveText('10 questions · 3 recall · 5 conceptual · 2 challenging · 1 open-ended');
+  await expect(prompt).toContainText('10. challenging, compare and contrast, essay: recursion vs a loop');
+  // Moved up, removed, added: the rows renumber.
+  // One ⋯ per row moves, copies or removes it; the rows renumber.
+  const more = (n: number) => dialog.getByRole('button', { name: `Question ${n}: move, copy or remove` });
+  await more(10).click();
+  await expect(dialog.getByRole('option')).toHaveText(['Move up', 'Copy belowThe same kind, difficulty and format', 'Remove']);
+  await dialog.getByRole('option', { name: 'Move up' }).click();
+  await expect(dialog.getByRole('textbox', { name: 'Question 9: what it should test' })).toHaveText('recursion vs a loop');
+  await expect(more(9)).toBeFocused();
+  await more(1).click();
+  await dialog.getByRole('option', { name: 'Remove' }).click();
+  await expect(rows).toHaveCount(9);
+  await more(8).click();
+  await dialog.getByRole('option', { name: /Copy below/ }).click();
+  await expect(rows).toHaveCount(10);
+  await expect(rows.nth(8).locator('.plan-line')).toHaveText('Challenging question: compare and contrast, as an essay. Tests .');
+  await expect(dialog.getByRole('textbox', { name: 'Question 9: what it should test' })).toBeFocused();
+  await more(9).click();
+  await dialog.getByRole('option', { name: 'Remove' }).click();
+  await expect(rows).toHaveCount(9);
+  await dialog.getByRole('button', { name: '+ Add a question' }).click();
+  await expect(rows).toHaveCount(10);
+  await expect(dialog.getByRole('textbox', { name: 'Question 10: what it should test' })).toBeFocused();
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // While on, the plan sets the count, difficulty and kinds: those lines step aside for its summary.
+  await expect(doc.getByRole('button', { name: /^Question plan:/ })).toHaveText('my own, question by question');
+  await expect(doc.locator('[data-slot="edit-plan"]')).toBeFocused();
+  await expect(doc).toContainText('10 questions · 2 recall · 5 conceptual · 3 challenging · 1 open-ended');
+  await expect(doc.getByRole('textbox', { name: 'How many questions' })).toHaveCount(0);
+  await expect(doc.locator('[data-slot="add-kind"]')).toHaveCount(0);
+  await expect(prompt).toContainText('Number of questions: 10 (1 open-ended, 9 multiple choice)');
+  await expect(prompt).toContainText('Plan, in this order:');
+  await expect(prompt).not.toContainText('Difficulty:');
+
+  // The form says the same; the AI mixing them brings the settings back, and the plan is kept for later.
+  await page.locator('.write-mode button[data-mode="form"]').click();
+  await expect(page.locator('input[name="planOn"][value="mine"]')).toBeChecked();
+  await expect(page.locator('#planSummary')).toContainText('10 questions · 2 recall');
+  await expect(page.locator('#numQuestionsField')).toBeHidden();
+  await expect(page.locator('#difficultyField')).toBeHidden();
+  await expect(page.locator('#kindsFromPlan')).toBeVisible();
+  await page.locator('label', { hasText: 'The AI mixes them' }).click();
+  await expect(page.locator('#numQuestionsField')).toBeVisible();
+  await expect(page.locator('#kindChips')).toBeVisible();
+  await expect(prompt).toContainText('Difficulty:');
+  await expect(prompt).not.toContainText('Plan, in this order:');
+  await page.locator('label', { hasText: 'My own plan' }).click();
+  await expect(dialog.getByRole('textbox', { name: 'Question 8: what it should test' })).toHaveText('recursion vs a loop');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('#editPlan')).toBeFocused();
+
+  // Every example comes with its own plan.
+  const physics = await page.locator('#preset option', { hasText: 'Physics' }).getAttribute('value');
+  await page.selectOption('#preset', physics!);
+  await expect(page.locator('#planSummary')).toContainText('10 questions · 3 recall · 5 conceptual · 2 challenging');
+  await expect(prompt).toContainText('1. recall, concepts: the first law');
+  await expect(prompt).toContainText('10. challenging, apply to a scenario: a lift speeding up');
+  await page.waitForTimeout(400);
+  await page.evaluate(async () => {
+    localStorage.setItem('qtiq:write-view', 'form');
+    await chrome.storage.local.remove('qtiq:draft');
+  });
   await page.close();
 });
 

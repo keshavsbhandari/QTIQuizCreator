@@ -1,6 +1,6 @@
 // Settings and the draft quiz live in chrome.storage.local. Outside the extension
 // (a plain page during development) they fall back to localStorage.
-import { DEFAULT_PROMPT_FIELDS, QUESTION_KINDS, type PresetValues, type PromptFields } from './prompt';
+import { cleanPlan, DEFAULT_PROMPT_FIELDS, QUESTION_KINDS, type PresetValues, type PromptFields } from './prompt';
 import { DEFAULT_THEME_ID } from './themes';
 import type { QuizSource } from './chat-quiz';
 
@@ -121,6 +121,8 @@ export function cleanDraft(draft: Draft): Draft {
   if (typeof clean.keep !== 'boolean') {
     clean.keep = true;
   }
+  clean.plan = cleanPlan(clean.plan);
+  clean.planOn = clean.planOn === true && clean.plan.length > 0;
   const mix = clean.customMix as unknown;
   if (!Array.isArray(mix) || mix.length !== 3 || !mix.every(n => Number.isInteger(n) && n >= 0 && n <= 100)) {
     clean.customMix = [...DEFAULT_DRAFT.customMix];

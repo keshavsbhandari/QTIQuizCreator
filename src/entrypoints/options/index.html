@@ -278,11 +278,26 @@
               <label for="quizName">File name</label>
               <input id="quizName" type="text" placeholder="Uses the quiz title when empty" />
             </div>
-            <div class="row">
-              <div class="field">
-                <label for="pointsPerQuestion">Points per question</label>
-                <input id="pointsPerQuestion" type="number" min="0.5" step="0.5" />
+            <div class="field">
+              <label for="scoring">Scoring</label>
+              <div class="scoring">
+                <select id="scoring">
+                  <option value="each">Same points each</option>
+                  <option value="even">A total, split evenly</option>
+                  <option value="weighted">A total, weighted by difficulty</option>
+                </select>
+                <span class="scoring-amount" id="eachAmount">
+                  <input id="pointsPerQuestion" type="number" min="0.5" step="0.5" aria-label="Points for each question" />
+                  <span>each</span>
+                </span>
+                <span class="scoring-amount" id="totalAmount" hidden>
+                  <input id="totalPoints" type="number" min="1" step="1" aria-label="Points in all" />
+                  <span>in all</span>
+                </span>
               </div>
+              <p class="fine" id="scoringNote"></p>
+            </div>
+            <div class="row">
               <div class="field">
                 <label for="allowedAttempts">Attempts</label>
                 <select id="allowedAttempts">

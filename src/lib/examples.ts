@@ -134,7 +134,7 @@ export const EXAMPLES: Example[] = [
       level: 'intro',
       kinds: ['concepts', 'scenario', 'math', 'units'],
       images: 'diagrams',
-      extra: 'Give calculations SI units. Use \\(g = 9.8\\ \\text{m/s}^2\\).',
+      extra: 'Give calculations SI units; take g = 9.8 m/s^2.',
       planOn: true,
       plan: [
         q('concepts', 'recall', 'the first law'),

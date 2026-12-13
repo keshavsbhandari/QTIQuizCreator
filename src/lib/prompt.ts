@@ -492,16 +492,17 @@ ${grounding}
 - No "all of the above", "none of the above" or trick wording. Avoid negative questions; if you must use one, write NOT in capitals.
 - Feedback teaches: say why the option is right, or what mistake leads to it.
 - Do not repeat a question or test the same fact twice.
-- Each question stands on its own: students see only the question, not your material, slides, pages or figures, so do not refer to them.
+- Each question stands on its own: students see only the question, not your material or figures, so never refer to them.
 - Write all ${questions} questions in full, with no placeholders and nothing left out.`);
 
-  parts.push(`Reply with only the JSON inside one \`\`\`json code block${images === 'none' ? '' : ', then the diagrams (see Images below),'} in the chat itself, not in a canvas or artifact (so the code keeps its indentation when copied), in exactly this format:
+  parts.push(`Reply with only the JSON inside one \`\`\`json code block${images === 'none' ? '' : ', then the diagrams (see Images below),'} in the chat itself, not a canvas or artifact (so code keeps its indentation), in exactly this format:
 {
   "title": ${JSON.stringify(title)},
   "description": ${JSON.stringify(description)},
   "questions": [
     {
       "question": "Question text",
+      "level": "recall|conceptual|challenging",
       "options": [
 ${exampleOptions}
       ]
@@ -566,6 +567,7 @@ export function buildRedoPrompt(quiz: Quiz, indexes: number[], note: string, cod
     {
       "number": ${numbers[0]},
       "question": "Question text",
+      "level": "recall|conceptual|challenging",
       "options": [
         ["Option text", "*", "Why it is right"],
         ["Option text", "", "Why it is wrong"]
@@ -602,6 +604,7 @@ Reply with only the JSON inside one \`\`\`json code block in the chat itself, no
   "questions": [
     {
       "question": "Question text",
+      "level": "recall|conceptual|challenging",
       "options": [
         ["Option text", "*", "Why it is right"],
         ["Option text", "", "Why it is wrong"]

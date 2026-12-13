@@ -21,11 +21,13 @@ import { parseQuizJSON, questionKey, quizToJson, validateQuiz } from '@/lib/quiz
 import { EQUATION_TEMPLATES, hasMath, TABLE_TEMPLATE } from '@/lib/math';
 import { typesetMath } from '@/lib/katex-math';
 import { formatRichText } from '@/lib/richtext';
-import type { OptionTuple, Quiz, QuizImage, QuizQuestion, RenderCode } from '@/lib/types';
+import type { OptionTuple, QuestionLevel, Quiz, QuizImage, QuizQuestion, RenderCode } from '@/lib/types';
 import { INTERACTIVE_KINDS, INTERACTIVE_TEMPLATES, readInteractive, type Interactive, type InteractiveKind } from '@/lib/widgets/spec';
 import { mountInteractive, type WidgetHandle } from '@/lib/widgets/mount';
 import { sandboxUrl } from '@/lib/widgets/hydrate';
 import { includeNotice } from '@/lib/widgets/notice';
+import { cleanPoints, formatPoints, pointsLabel, questionPoints, totalOf, type Scoring } from '@/lib/scoring';
+import { closeMenu, menuOpenFor, openMenu, type Choice } from './slot-menu';
 
 // ---- page appearance: light by default, or dark ----
 
@@ -568,7 +570,8 @@ function renderPreview() {
   const list = $('questions');
   list.replaceChildren();
   $('previewEmpty').hidden = !!quiz;
-  $('previewCount').textContent = quiz ? `${quiz.questions.length} question${quiz.questions.length === 1 ? '' : 's'}` : '';
+  // "10 questions · 100 points": what the quiz is worth in Canvas, as the scoring and any points set by hand make it.
+  $('previewCount').textContent = quiz ? `${quiz.questions.length} question${quiz.questions.length === 1 ? '' : 's'} · ${pointsLabel(totalOf(questionPoints(quiz, settings)))}` : '';
   renderFolds();
   ($('download') as HTMLButtonElement).disabled = !quiz;
 
@@ -599,6 +602,7 @@ function renderPreview() {
   }
   const render = renderer();
   const language = settings.defaultLanguage;
+  const points = questionPoints(quiz, settings);
   quiz.questions.forEach((question, index, questions) => {
     if (editing === index) {
       list.append(questionEditor(question, index));
@@ -608,6 +612,7 @@ function renderPreview() {
     const attached = images.filter(image => image.questionKey === key);
 
     const { item, head } = questionCard(question, index, render, language, attached.map(image => ({ src: imageUrl(image), alt: image.alt })));
+    head.firstElementChild!.after(scoreTags(question, index, points[index]!));
 
     const edit = el('button', { type: 'button', className: 'small', textContent: 'Edit', disabled: editing !== null });
     edit.setAttribute('aria-label', `Edit question ${index + 1}`);
@@ -672,6 +677,103 @@ function renderPreview() {
     }
     list.append(item);
   });
+}
+
+// ---- a question's difficulty and points, beside its number ----
+
+const LEVEL_CHOICES: Choice<QuestionLevel>[] = [
+  { value: 'recall', label: 'recall', note: 'Facts and terms straight from the material' },
+  { value: 'conceptual', label: 'conceptual', note: 'Explain, compare, apply' },
+  { value: 'challenging', label: 'challenging', note: 'Multi-step reasoning, edge cases, misconceptions' },
+];
+
+/** Changes one question and keeps it (with Undo), as the editor does; then focuses `focus` (a selector) in it. */
+async function changeQuestion(index: number, change: (question: QuizQuestion) => void, message: string, focus: string) {
+  if (!quiz) {
+    return;
+  }
+  const next = structuredClone(quiz);
+  change(next.questions[index]!);
+  await commitQuiz(next, message);
+  focusScoreTag(index, focus);
+}
+
+const focusScoreTag = (index: number, part: string) =>
+  document.querySelector<HTMLElement>(`.score-tags[data-score-for="${index + 1}"] ${part}`)?.focus();
+
+/**
+ * "recall · 7 pts": the question's difficulty (from the chat; it weighs the points) and its points.
+ * Both are clicked to change: the difficulty from a menu, the points typed in, which keeps them.
+ */
+function scoreTags(question: QuizQuestion, index: number, points: number): HTMLElement {
+  const n = index + 1;
+  const busy = editing !== null;
+  const tags = el('span', { className: 'score-tags' });
+  tags.dataset.scoreFor = String(n);
+  if (question.level || settings.scoring === 'weighted') {
+    const level = el('button', { type: 'button', className: `slot band level-tag ${question.level ?? 'unset'}`, textContent: question.level ?? 'difficulty?', disabled: busy });
+    level.setAttribute('aria-haspopup', 'listbox');
+    level.setAttribute('aria-expanded', 'false');
+    level.setAttribute('aria-label', `Question ${n} difficulty: ${question.level ?? 'not set, counted as conceptual'}`);
+    level.title = question.level ? 'How hard it is; with weighted scoring, harder questions are worth more' : 'Not labeled by the chat: counted as conceptual';
+    level.addEventListener('click', () => {
+      const key = `level-${n}`;
+      if (menuOpenFor(key)) {
+        closeMenu();
+        return;
+      }
+      openMenu(level, LEVEL_CHOICES, question.level ?? null, value => {
+        void changeQuestion(index, q => (q.level = value), `Question ${n} is now ${value}.`, '.level-tag');
+      }, `Question ${n} difficulty`, key);
+    });
+    tags.append(level);
+  }
+
+  const pinned = cleanPoints(question.points) !== null;
+  const label = `${formatPoints(points)} pt${points === 1 ? '' : 's'}`;
+  const tag = el('button', { type: 'button', className: `points-tag${pinned ? ' pinned' : ''}`, textContent: label, disabled: busy });
+  tag.setAttribute('aria-label', `Question ${n}: ${formatPoints(points)} point${points === 1 ? '' : 's'}${pinned ? ', set by hand' : ''}. Change`);
+  tag.title = pinned ? 'Set by hand. Click to change; empty it to follow the scoring again.' : 'From the scoring. Click to set this question’s points yourself.';
+  tag.addEventListener('click', () => {
+    // What it would get from the scoring, shown when the box is empty.
+    const auto = questionPoints({ questions: quiz!.questions.map((q, i) => (i === index ? { ...q, points: undefined } : q)) }, settings)[index]!;
+    const box = el('input', { type: 'number', className: 'points-input', min: '0.5', step: '0.5', value: pinned ? formatPoints(points) : '', placeholder: formatPoints(auto) });
+    box.setAttribute('aria-label', `Question ${n}: points (empty: from the scoring)`);
+    const editor = el('span', { className: 'points-edit' }, box, el('span', {}, 'pts'));
+    let done = false;
+    const finish = (keep: boolean) => {
+      if (done) return;
+      done = true;
+      const text = box.value.trim();
+      const value = text ? cleanPoints(text) : null;
+      if (!keep || (text && value === null) || value === cleanPoints(question.points)) {
+        if (keep && text && value === null) toast('Points must be a number above 0.');
+        renderPreview();
+        focusScoreTag(index, '.points-tag');
+        return;
+      }
+      const others = settings.scoring === 'each' ? '' : ' The others share the rest.';
+      void changeQuestion(index, q => {
+        if (value === null) delete q.points;
+        else q.points = value;
+      }, value === null ? `Question ${n} follows the scoring again.` : `Question ${n} is worth ${formatPoints(value)} point${value === 1 ? '' : 's'}.${others}`, '.points-tag');
+    };
+    box.addEventListener('keydown', event => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        finish(true);
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        finish(false);
+      }
+    });
+    box.addEventListener('blur', () => finish(true));
+    tag.replaceWith(editor);
+    box.focus();
+    box.select();
+  });
+  tags.append(tag);
+  return tags;
 }
 
 // ---- a picture for one question: uploaded, or made in the chat ----
@@ -2112,6 +2214,29 @@ function codeStyleChanged() {
 
 // ---- step 3: export ----
 
+const SCORING_NOTES: Record<Scoring, string> = {
+  each: 'Every question is worth the same. Click a question’s points in Preview to change just that one.',
+  even: 'Whole points where they divide, adding up to the total. Points you set on a question in Preview stay; the rest share what is left.',
+  weighted: 'Shares of the total: recall 1, conceptual 2, challenging 3, and a written answer counts twice. The chat labels each question’s difficulty; click it in Preview to change it.',
+};
+
+/** The Scoring field: the way points are given, and the points each or in all. */
+function renderScoring() {
+  $<HTMLSelectElement>('scoring').value = settings.scoring;
+  $('eachAmount').hidden = settings.scoring !== 'each';
+  $('totalAmount').hidden = settings.scoring === 'each';
+  $<HTMLInputElement>('pointsPerQuestion').value = formatPoints(settings.pointsPerQuestion);
+  $<HTMLInputElement>('totalPoints').value = formatPoints(settings.totalPoints);
+  $('scoringNote').textContent = SCORING_NOTES[settings.scoring];
+}
+
+function scoringChanged() {
+  renderScoring();
+  persistSettings();
+  updateExportNote();
+  renderPreview();
+}
+
 function exportName(): string {
   return draft.quizName.trim() || quiz?.title || 'quiz';
 }
@@ -2132,7 +2257,11 @@ function updateExportNote() {
   const imageCount = images.filter(image => keys.has(image.questionKey)).length;
   const asks = includeNotice(quiz, settings.studentNotice);
   $('extensionLinkField').hidden = settings.studentNotice === 'never';
-  note.textContent = exportSummary(quiz, exportName(), settings.pointsPerQuestion, imageCount) +
+  // Points set by hand can add up past the total; then the quiz is worth more, and the note says so.
+  const total = totalOf(questionPoints(quiz, settings));
+  const over = settings.scoring !== 'each' && total > settings.totalPoints;
+  note.textContent = exportSummary(quiz, exportName(), settings, imageCount) +
+    (over ? ` (more than ${formatPoints(settings.totalPoints)}: the points set by hand add up past it)` : '') +
     (asks ? ' · asks students to turn on QTIQuiz Creator before they start' : '');
 }
 
@@ -2264,7 +2393,7 @@ function followSettings(next: Settings) {
   syncCodeControls();
   $<HTMLSelectElement>('fontSize').value = String(settings.fontSize);
   $<HTMLSelectElement>('defaultLanguage').value = settings.defaultLanguage;
-  $<HTMLInputElement>('pointsPerQuestion').value = String(settings.pointsPerQuestion);
+  renderScoring();
   $<HTMLSelectElement>('allowedAttempts').value = String(settings.allowedAttempts);
   $<HTMLInputElement>('shuffleAnswers').checked = settings.shuffleAnswers;
   $<HTMLSelectElement>('equations').value = settings.equations;
@@ -2623,14 +2752,20 @@ async function init() {
     persistDraft();
     updateExportNote();
   });
+  renderScoring();
+  $<HTMLSelectElement>('scoring').addEventListener('change', event => {
+    settings.scoring = (event.target as HTMLSelectElement).value as Scoring;
+    scoringChanged();
+  });
   const points = $<HTMLInputElement>('pointsPerQuestion');
-  points.value = String(settings.pointsPerQuestion);
   points.addEventListener('change', () => {
-    const value = Number.parseFloat(points.value);
-    settings.pointsPerQuestion = Number.isFinite(value) && value > 0 ? value : 1;
-    points.value = String(settings.pointsPerQuestion);
-    persistSettings();
-    updateExportNote();
+    settings.pointsPerQuestion = cleanPoints(points.value) ?? 1;
+    scoringChanged();
+  });
+  const totalPoints = $<HTMLInputElement>('totalPoints');
+  totalPoints.addEventListener('change', () => {
+    settings.totalPoints = cleanPoints(totalPoints.value) ?? 100;
+    scoringChanged();
   });
   const attempts = $<HTMLSelectElement>('allowedAttempts');
   attempts.value = String(settings.allowedAttempts);

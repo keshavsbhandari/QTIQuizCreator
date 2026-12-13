@@ -71,7 +71,9 @@ export function mergeRedo(quiz: Quiz, json: string, pendingKeys: string[] | null
       return;
     }
     renames.push({ from: questionKey(next.questions[at]!), to: key! });
-    next.questions[at] = question;
+    // Points the teacher set by hand stay with the question when the chat rewrites it.
+    const points = next.questions[at]!.points;
+    next.questions[at] = points !== undefined && question.points === undefined ? { ...question, points } : question;
     replaced.push(at);
   });
   if (!replaced.length) {

@@ -3,6 +3,7 @@
 import { typesetMath } from './katex-math';
 import { buildQtiZip, renderQuestionHtml, toFileName } from './qti';
 import { formatRichText } from './richtext';
+import { cleanPoints, cleanScoring, pointsLabel, questionPoints, totalOf, type ScoringSettings } from './scoring';
 import type { Settings } from './storage';
 import { CODE_THEMES } from './themes';
 import type { Quiz, QuizImage, QuizQuestion, RenderCode } from './types';
@@ -135,10 +136,13 @@ export function questionCard(
   return { item, head };
 }
 
-/** "name.zip · 5 questions · 5 points · 1 image" */
-export function exportSummary(quiz: Quiz, name: string, pointsPerQuestion: number, imageCount = 0): string {
-  const total = quiz.questions.length * pointsPerQuestion;
-  return `${toFileName(name)}.zip · ${quiz.questions.length} questions · ${total} points` +
+/** "name.zip · 5 questions · 100 points, weighted by difficulty, 1 set by hand · 1 image" */
+export function exportSummary(quiz: Quiz, name: string, scoring: Partial<ScoringSettings>, imageCount = 0): string {
+  const total = totalOf(questionPoints(quiz, scoring));
+  const how = { each: '', even: ', split evenly', weighted: ', weighted by difficulty' }[cleanScoring(scoring).scoring];
+  const pinned = quiz.questions.filter(q => cleanPoints(q.points) !== null).length;
+  return `${toFileName(name)}.zip · ${quiz.questions.length} questions · ${pointsLabel(total)}${how}` +
+    (pinned ? `, ${pinned} set by hand` : '') +
     (imageCount ? ` · ${imageCount} image${imageCount === 1 ? '' : 's'}` : '');
 }
 
@@ -148,6 +152,8 @@ export async function downloadQuizZip(quiz: Quiz, name: string, settings: Settin
     renderCode: render,
     defaultLanguage: settings.defaultLanguage,
     pointsPerQuestion: settings.pointsPerQuestion,
+    scoring: settings.scoring,
+    totalPoints: settings.totalPoints,
     allowedAttempts: settings.allowedAttempts,
     shuffleAnswers: settings.shuffleAnswers,
     equations: settings.equations,

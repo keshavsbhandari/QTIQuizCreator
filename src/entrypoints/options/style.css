@@ -1487,7 +1487,9 @@ fieldset.group legend {
      long as the open card, and the covered one's strip runs alongside it. */
   .panel.folded > .panel-body {
     visibility: hidden;
-    max-height: 0;
+    /* Important: below 981px an older rule lets .preview grow (max-height: none !important), and a
+       folded Preview at full height would leave the page scrolling on past Build. */
+    max-height: 0 !important;
     overflow: hidden;
     transition: visibility 0s 0.55s, max-height 0s 0.55s;
   }
@@ -3764,4 +3766,120 @@ dialog .slot-menu {
 .md-comment.md-plan-summary {
   display: block;
   margin: 2px 0 0;
+}
+
+/* ---- scoring: in Export, and each question's difficulty and points in Preview ---- */
+.scoring {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.scoring select {
+  flex: 1 1 220px;
+  width: auto;
+}
+
+.scoring-amount {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--soft);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.scoring-amount input {
+  width: 88px;
+}
+
+#scoringNote {
+  margin: 6px 0 0;
+}
+
+.question-head .score-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+}
+
+.score-tags .slot {
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.slot.band.unset {
+  --band: var(--faint);
+  font-style: italic;
+}
+
+.score-tags .slot.band::after {
+  display: none;
+}
+
+button.points-tag {
+  width: auto;
+  height: auto;
+  padding: 1px 9px;
+  border: 1px dashed color-mix(in srgb, var(--k-number) 40%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--k-number);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Set by hand: a solid tag, so it stands apart from points the scoring gives. */
+button.points-tag.pinned {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--k-number) 55%, transparent);
+  background: color-mix(in srgb, var(--k-number) 12%, transparent);
+}
+
+button.points-tag:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--k-number) 15%, transparent);
+}
+
+button.points-tag:active:not(:disabled) {
+  transform: none;
+}
+
+.points-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--k-number);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+input.points-input {
+  width: 64px;
+  height: 24px;
+  padding: 0 6px;
+  border-color: var(--k-number);
+  border-radius: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Short of room, the buttons go under the number, difficulty and points rather than squeezing them. */
+.question-head {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.question-head .score-tags {
+  flex-wrap: nowrap;
+}
+
+.question-head > .question-actions {
+  margin-left: auto;
 }

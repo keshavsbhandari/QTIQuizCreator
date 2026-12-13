@@ -71,6 +71,6 @@ void chrome.permissions.contains({ origins: [EDU_ORIGIN] }).then(on => (eduBox.h
 document.getElementById('canvasEdu')!.addEventListener('click', async () => {
   const allowed = await chrome.permissions.request({ origins: [EDU_ORIGIN] }).catch(() => false);
   document.getElementById('canvasEduNote')!.textContent = allowed
-    ? 'On. Reload your Canvas tab to start the quiz.'
+    ? 'On. Your open Canvas tabs have it now.'
     : 'Chrome has not allowed it. Try again, or add your Canvas address in the app, under Canvas.';
 });

@@ -38,7 +38,7 @@ async function renderHosts() {
     return el('li', {},
       el('span', { className: `dot${allowed ? ' on' : ''}` }),
       el('code', {}, host),
-      el('span', { className: 'fine' }, allowed ? 'On · reload open Canvas tabs' : 'Chrome has not allowed it yet'),
+      el('span', { className: 'fine' }, allowed ? 'On' : 'Chrome has not allowed it yet'),
       el('span', { className: 'grow' }),
       ...(allowed ? [] : [allow]),
       remove);
@@ -54,7 +54,7 @@ async function renderEdu() {
   button.textContent = eduOn ? 'Turn off for .edu' : 'Turn on for every school Canvas on .edu';
   button.classList.toggle('main', !eduOn);
   button.classList.toggle('quiet', eduOn);
-  $('canvasEduState').textContent = eduOn ? 'On for every school Canvas on .edu · reload open Canvas tabs' : '';
+  $('canvasEduState').textContent = eduOn ? 'On for every school Canvas on .edu' : '';
 }
 
 function drawDemo() {
@@ -105,7 +105,7 @@ export function renderCanvasView() {
       toast('Off for .edu. Addresses added below still work.');
     } else {
       const allowed = await chrome.permissions.request({ origins: [EDU_ORIGIN] }).catch(() => false);
-      toast(allowed ? 'On for every school Canvas on .edu. Reload open Canvas tabs.' : 'Chrome has not allowed it: nothing changed.');
+      toast(allowed ? 'On for every school Canvas on .edu, open tabs included.' : 'Chrome has not allowed it: nothing changed.');
     }
     void renderEdu();
   });
@@ -123,7 +123,7 @@ export function renderCanvasView() {
     const all = await hosts();
     if (!all.includes(host)) await chrome.storage.local.set({ [CANVAS_HOSTS_KEY]: [...all, host] });
     input.value = '';
-    toast(allowed ? `Added ${host}. Reload its open tabs.` : `Added ${host}, but Chrome has not allowed it yet: press Allow beside it.`);
+    toast(allowed ? `Added ${host}, open tabs included.` : `Added ${host}, but Chrome has not allowed it yet: press Allow beside it.`);
     void renderHosts();
   });
   void renderHosts();

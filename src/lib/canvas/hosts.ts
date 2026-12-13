@@ -64,3 +64,26 @@ export async function syncCanvasScripts(): Promise<string[]> {
   }
   return granted;
 }
+
+/**
+ * Starts the Canvas scripts in tabs already open on these addresses: registered scripts reach only
+ * pages loaded after, and a student who turns it on mid-quiz should not have to reload. Each script
+ * runs once per page (it marks the page), so a tab that has them already is left as it is.
+ */
+export async function startInOpenTabs(origins: string[]): Promise<number> {
+  if (!origins.length) return 0;
+  const tabs = await chrome.tabs.query({ url: origins }).catch(() => [] as chrome.tabs.Tab[]);
+  let started = 0;
+  for (const tab of tabs) {
+    if (tab.id === undefined || tab.discarded) continue;
+    const target = { tabId: tab.id, allFrames: true };
+    try {
+      await chrome.scripting.executeScript({ target, files: ['content-scripts/canvas-bridge.js'], world: 'MAIN' });
+      await chrome.scripting.executeScript({ target, files: ['content-scripts/canvas.js'] });
+      started++;
+    } catch {
+      // A tab still loading, or showing an error page: its registered scripts will run when it loads.
+    }
+  }
+  return started;
+}

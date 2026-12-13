@@ -291,6 +291,26 @@ test('allowed on every .edu, it runs only on Canvas pages there, and leaves othe
   await page.close();
 });
 
+test('turned on, it starts in tabs already open; a tab that has it already is left as it is', async () => {
+  // Chrome's question cannot be answered here, so the worker runs the scripts as it does once allowed.
+  const page = await open();
+  const [worker] = context.serviceWorkers();
+  const started = await worker!.evaluate(async url => {
+    const tabs = await chrome.tabs.query({ url });
+    for (const tab of tabs) {
+      await chrome.scripting.executeScript({ target: { tabId: tab.id!, allFrames: true }, files: ['content-scripts/canvas-bridge.js'], world: 'MAIN' });
+      await chrome.scripting.executeScript({ target: { tabId: tab.id!, allFrames: true }, files: ['content-scripts/canvas.js'] });
+    }
+    return tabs.length;
+  }, URL_TAKE);
+  expect(started).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  await expect(page.locator('qqc-interactive')).toHaveCount(3);
+  await expect(page.locator('nav.qqc-rail')).toHaveCount(1);
+  await expect(page.locator('.qqc-dock')).toHaveCount(1);
+  await page.close();
+});
+
 test('one click turns it on for every school Canvas on .edu: in the toolbar popup and the Canvas tab', async () => {
   const popup = await context.newPage();
   await popup.goto(`chrome-extension://${extId}/popup.html`);

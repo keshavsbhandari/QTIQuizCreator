@@ -2,7 +2,7 @@ import { cleanSvg, IMAGE_DONE_KEY, IMAGE_WAIT_KEY, IMAGE_WAIT_MS, svgTitle, type
 import { CLOSE_PANEL, isChatUrl, PANEL_KEY, type PanelQuiz, type ViewQuizMessage } from '@/lib/chat-quiz';
 import { addImage, listImages, removeImage } from '@/lib/images';
 import { PICTURE_EXTENSION, readPicture } from '@/lib/picture';
-import { CANVAS_HOSTS_KEY, syncCanvasScripts } from '@/lib/canvas/hosts';
+import { CANVAS_HOSTS_KEY, startInOpenTabs, syncCanvasScripts } from '@/lib/canvas/hosts';
 
 // The app opens in Chrome's side panel: from the toolbar icon, the keyboard shortcut, or
 // "View questions" on a chat page. A fresh install also opens it once in a tab, as a welcome.
@@ -145,7 +145,10 @@ export default defineBackground(() => {
   chrome.runtime.onStartup.addListener(() => void setPopups());
 
   // A school's own Canvas address: its scripts follow the list in the app and what Chrome allows.
-  const syncCanvas = () => void syncCanvasScripts().catch(error => console.warn('[QTIQuiz] Canvas scripts:', error));
+  // Turned on, it starts in Canvas tabs already open there too, without a reload.
+  const syncCanvas = () => void syncCanvasScripts()
+    .then(startInOpenTabs)
+    .catch(error => console.warn('[QTIQuiz] Canvas scripts:', error));
   chrome.permissions.onAdded.addListener(syncCanvas);
   chrome.permissions.onRemoved.addListener(syncCanvas);
   chrome.storage.onChanged.addListener((changes, area) => {

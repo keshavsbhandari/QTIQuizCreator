@@ -101,7 +101,8 @@ export function onSettingsChanged(callback: (settings: Settings) => void) {
 }
 const ALLOWED = {
   source: ['files', 'topic', 'text'],
-  difficulty: ['recall', 'balanced', 'challenging'],
+  difficulty: ['recall', 'balanced', 'challenging', 'custom'],
+  openLength: ['short', 'essay'],
   level: ['intro', 'intermediate', 'advanced'],
   images: ['none', 'diagrams', 'pictures'],
   kinds: QUESTION_KINDS.map(k => k.value),
@@ -110,7 +111,7 @@ const ALLOWED = {
 /** Keeps a draft saved by an older version, or edited by hand, from breaking step 1. */
 export function cleanDraft(draft: Draft): Draft {
   const clean = { ...draft };
-  for (const key of ['source', 'difficulty', 'level', 'images'] as const) {
+  for (const key of ['source', 'difficulty', 'level', 'images', 'openLength'] as const) {
     if (!(ALLOWED[key] as readonly string[]).includes(clean[key])) {
       (clean as Record<string, unknown>)[key] = DEFAULT_DRAFT[key];
     }
@@ -120,7 +121,11 @@ export function cleanDraft(draft: Draft): Draft {
   if (typeof clean.keep !== 'boolean') {
     clean.keep = true;
   }
-  for (const key of ['title', 'description', 'topic', 'focus', 'numQuestions', 'numOptions', 'codeLanguage', 'quizLanguage', 'extra', 'promptEdit', 'guidesEdit', 'savedId'] as const) {
+  const mix = clean.customMix as unknown;
+  if (!Array.isArray(mix) || mix.length !== 3 || !mix.every(n => Number.isInteger(n) && n >= 0 && n <= 100)) {
+    clean.customMix = [...DEFAULT_DRAFT.customMix];
+  }
+  for (const key of ['title', 'description', 'topic', 'focus', 'numQuestions', 'numOptions', 'numOpen', 'codeLanguage', 'quizLanguage', 'extra', 'promptEdit', 'guidesEdit', 'savedId'] as const) {
     if (typeof clean[key] !== 'string') {
       clean[key] = DEFAULT_DRAFT[key];
     }

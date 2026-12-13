@@ -6,7 +6,10 @@
 import type { Quiz } from './types';
 
 export type Source = 'files' | 'topic' | 'text';
-export type Difficulty = 'recall' | 'balanced' | 'challenging';
+/** The three set mixes, or "custom": as many of each band as the teacher says (see customMix). */
+export type Difficulty = 'recall' | 'balanced' | 'challenging' | 'custom';
+/** How long an open-ended answer is: a few sentences, or an essay of a few paragraphs. */
+export type OpenLength = 'short' | 'essay';
 export type Level = 'intro' | 'intermediate' | 'advanced';
 export type ImageMode = 'none' | 'diagrams' | 'pictures';
 
@@ -61,8 +64,17 @@ export interface PromptFields {
   numQuestions: string;
   numOptions: string;
   difficulty: Difficulty;
+  /**
+   * With difficulty "custom": how many recall, conceptual and challenging questions. Scaled to the
+   * question count when that changes, so the bands always add up to it (see splitDifficulty).
+   */
+  customMix: [recall: number, conceptual: number, challenging: number];
   level: Level;
   kinds: QuestionKind[];
+  /** How many questions are open-ended, when that kind is chosen; the rest have options. */
+  numOpen: string;
+  /** How long an open-ended answer is. */
+  openLength: OpenLength;
   /** Whether the chat adds images to the questions where they help (see imageGuide). */
   images: ImageMode;
   /** Programming language for code questions (an id from LANGUAGES). */
@@ -81,8 +93,11 @@ export const DEFAULT_PROMPT_FIELDS: PromptFields = {
   numQuestions: '10',
   numOptions: '4',
   difficulty: 'balanced',
+  customMix: [3, 5, 2],
   level: 'intro',
   kinds: ['concepts', 'scenario'],
+  numOpen: '2',
+  openLength: 'short',
   images: 'none',
   codeLanguage: 'python',
   quizLanguage: 'English',
@@ -90,8 +105,15 @@ export const DEFAULT_PROMPT_FIELDS: PromptFields = {
 };
 
 /** The fields a saved preset keeps: everything except what changes every quiz. */
-export const PRESET_FIELDS = ['source', 'numQuestions', 'numOptions', 'difficulty', 'level', 'kinds', 'images', 'codeLanguage', 'quizLanguage', 'extra'] as const;
+export const PRESET_FIELDS = ['source', 'numQuestions', 'numOptions', 'difficulty', 'customMix', 'level', 'kinds', 'numOpen', 'openLength', 'images', 'codeLanguage', 'quizLanguage', 'extra'] as const;
 export type PresetValues = Pick<PromptFields, (typeof PRESET_FIELDS)[number]>;
+
+/** Fields newer than some saved presets and the examples: loading one that lacks them puts these back. */
+export const NEWER_FIELDS = (): Pick<PromptFields, 'customMix' | 'numOpen' | 'openLength'> => ({
+  customMix: [...DEFAULT_PROMPT_FIELDS.customMix],
+  numOpen: DEFAULT_PROMPT_FIELDS.numOpen,
+  openLength: DEFAULT_PROMPT_FIELDS.openLength,
+});
 
 export const QUIZ_LANGUAGES = [
   'English', 'Spanish', 'French', 'German', 'Portuguese', 'Italian', 'Hindi', 'Nepali', 'Bengali', 'Urdu',
@@ -125,16 +147,21 @@ const LEVELS: Record<Level, string> = {
   advanced: 'an advanced course',
 };
 
-/** Share of recall / conceptual / challenging questions for each difficulty. */
-const DIFFICULTY_MIX: Record<Difficulty, [number, number, number]> = {
+/** Share of recall / conceptual / challenging questions for each set difficulty. */
+const DIFFICULTY_MIX: Record<Exclude<Difficulty, 'custom'>, [number, number, number]> = {
   recall: [0.6, 0.3, 0.1],
   balanced: [0.3, 0.5, 0.2],
   challenging: [0.1, 0.4, 0.5],
 };
 
-/** Splits n questions by the difficulty mix; the counts always add up to n. */
-export function splitDifficulty(n: number, difficulty: Difficulty): [recall: number, conceptual: number, challenging: number] {
-  const shares = DIFFICULTY_MIX[difficulty];
+/**
+ * Splits n questions by the difficulty mix (for "custom", in proportion to its counts); the counts
+ * always add up to n. A custom mix with nothing in it splits as "balanced" does.
+ */
+export function splitDifficulty(n: number, difficulty: Difficulty, custom?: readonly number[]): [recall: number, conceptual: number, challenging: number] {
+  const counts3 = difficulty === 'custom' && Array.isArray(custom) && custom.length === 3 && custom.every(c => Number.isFinite(c) && c >= 0) ? custom : null;
+  const total = counts3 ? counts3.reduce((a, b) => a + b, 0) : 0;
+  const shares = counts3 && total > 0 ? counts3.map(c => c / total) : DIFFICULTY_MIX[difficulty === 'custom' ? 'balanced' : difficulty];
   const exact = shares.map(share => share * n);
   const counts = exact.map(Math.floor);
   let left = n - counts.reduce((a, b) => a + b, 0);
@@ -146,7 +173,45 @@ export function splitDifficulty(n: number, difficulty: Difficulty): [recall: num
   return counts as [number, number, number];
 }
 
-function kindLines(kinds: QuestionKind[], language: string): string[] {
+/** The question count as the prompt reads it. */
+export const questionCount = (d: Pick<PromptFields, 'numQuestions'>) => Math.min(100, Math.max(1, Number.parseInt(d.numQuestions, 10) || 10));
+
+/** The counts each band gets now. */
+export const bandCounts = (d: Pick<PromptFields, 'numQuestions' | 'difficulty' | 'customMix'>) => splitDifficulty(questionCount(d), d.difficulty, d.customMix);
+
+/**
+ * One band of a custom mix set to n: the mix becomes the counts as they stand with that one changed,
+ * and the question count their sum (when there is at least one question).
+ */
+export function setBand(d: PromptFields, band: number, n: number) {
+  const counts = [...bandCounts(d)] as [number, number, number];
+  counts[band] = Math.min(100, Math.max(0, Number.isFinite(n) ? n : 0));
+  d.customMix = counts;
+  const total = counts.reduce((a, b) => a + b, 0);
+  if (total > 0) {
+    d.numQuestions = String(Math.min(100, total));
+  }
+}
+
+/** Switching to custom starts from the mix as it stands, so no count jumps. */
+export function pickDifficulty(d: PromptFields, value: Difficulty) {
+  if (value === 'custom' && d.difficulty !== 'custom') {
+    d.customMix = [...bandCounts(d)];
+  }
+  d.difficulty = value;
+}
+
+/** How many of the questions are open-ended: none unless that kind is chosen, and at most all of them. */
+export function openCount(fields: Pick<PromptFields, 'kinds' | 'numOpen'>, questions: number): number {
+  return fields.kinds.includes('open') ? Math.min(questions, clampCount(fields.numOpen, 2, 1, 100)) : 0;
+}
+
+const OPEN_LINES: Record<OpenLength, string> = {
+  short: 'a short written answer (2 to 5 sentences) with no options; in place of "options", give "answer": a model answer, or the points a full answer makes, for grading by hand.',
+  essay: 'an essay (3 to 5 paragraphs) that explains, argues or analyses, with no options; in place of "options", give "answer": the points a full answer makes, one per line (separated by \\n), for grading by hand.',
+};
+
+function kindLines(kinds: QuestionKind[], language: string, open: { count: number; length: OpenLength }): string[] {
   const lang = CODE_LANGUAGE_NAMES[language] ?? language;
   const lines: Record<QuestionKind, string> = {
     concepts: 'Concept questions: test understanding of ideas and why they work, not memorized wording.',
@@ -157,7 +222,7 @@ function kindLines(kinds: QuestionKind[], language: string): string[] {
     order: 'Order questions: list 3 to 5 steps or events, numbered, in a mixed order, and ask which order is right.',
     'best-choice': 'Judgment questions: describe a situation and ask which approach is best; the other options could work but are weaker, and the feedback says why.',
     'true-statement': 'Statement questions: give claims about one idea as the options and ask which one is true.',
-    open: 'Open-ended questions: ask for a short written answer (2 to 5 sentences) with no options; in place of "options", give "answer": a model answer, or the points a full answer makes, for grading by hand.',
+    open: `Open-ended questions (exactly ${open.count}): ask for ${OPEN_LINES[open.length] ?? OPEN_LINES.short}`,
     passage: 'Passage questions: give a short original passage (2 to 4 sentences, not quoted from a published work) and ask about its meaning, evidence or claim.',
     math: 'Math problems: a short calculation or equation to solve. Work it out step by step before writing the options, and base the wrong answers on common slips (a sign error, the order of operations, a dropped term).',
     'wrong-step': 'Worked-solution questions: show a solution in numbered steps, lined up at the = sign, with exactly one wrong step, and ask which step is wrong.',
@@ -251,8 +316,10 @@ export function buildPromptParts(fields: PromptFields): { request: string; guide
   const description = fields.description.trim() || 'A short description for students';
   const questions = clampCount(fields.numQuestions, 10, 1, 100);
   const optionCount = clampCount(fields.numOptions, 4, 2, 10);
-  const [recall, conceptual, challenging] = splitDifficulty(questions, fields.difficulty);
+  const [recall, conceptual, challenging] = splitDifficulty(questions, fields.difficulty, fields.customMix);
   const kinds = fields.kinds.length ? fields.kinds : DEFAULT_PROMPT_FIELDS.kinds;
+  const open = openCount({ kinds, numOpen: fields.numOpen ?? DEFAULT_PROMPT_FIELDS.numOpen }, questions);
+  const withOptions = questions - open;
   const hasCode = kinds.some(kind => CODE_KINDS.includes(kind));
   const images = imagesFor({ images: fields.images ?? 'none', kinds });
   const english = !fields.quizLanguage || fields.quizLanguage === 'English';
@@ -275,12 +342,16 @@ export function buildPromptParts(fields: PromptFields): { request: string; guide
     parts.push(WAIT_FOR_TEXT);
   }
 
-  parts.push(`Write a multiple-choice quiz for ${LEVELS[fields.level]}, based on ${material}.
+  const counts = !open
+    ? `Number of questions: ${questions}\nOptions per question: ${optionCount}, exactly one correct`
+    : withOptions
+      ? `Number of questions: ${questions} (${open} open-ended, ${withOptions} multiple choice)\nOptions per multiple-choice question: ${optionCount}, exactly one correct`
+      : `Number of questions: ${questions}, all open-ended`;
+  parts.push(`Write a ${open ? (withOptions ? 'quiz of multiple-choice and open-ended questions' : 'quiz of open-ended questions') : 'multiple-choice quiz'} for ${LEVELS[fields.level]}, based on ${material}.
 
 Title: ${title}
 Description: ${description}${fields.focus.trim() ? `\nFocus on: ${fields.focus.trim()}` : ''}
-Number of questions: ${questions}
-Options per question: ${optionCount}, exactly one correct${kinds.includes('open') ? ' (open-ended questions have none)' : ''}
+${counts}
 
 Difficulty:
 - ${recall} recall question${recall === 1 ? '' : 's'} (facts and terms straight from the material)
@@ -288,7 +359,7 @@ Difficulty:
 - ${challenging} challenging question${challenging === 1 ? '' : 's'} (multi-step reasoning, edge cases, common misconceptions)
 
 Kinds of questions (mix them across the quiz):
-${kindLines(kinds, fields.codeLanguage).join('\n')}`);
+${kindLines(kinds, fields.codeLanguage, { count: open, length: fields.openLength ?? 'short' }).join('\n')}`);
 
   if (!english) {
     parts.push(`Language: write all quiz text (title, description, questions, options, feedback) in ${fields.quizLanguage}. ` +

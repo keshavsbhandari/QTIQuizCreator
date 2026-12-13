@@ -102,6 +102,10 @@
                   <label for="numQuestions">How many</label>
                   <input id="numQuestions" type="number" min="1" max="100" />
                 </div>
+                <div class="field" id="numOpenField" hidden>
+                  <label for="numOpen">Open-ended</label>
+                  <input id="numOpen" type="number" min="1" max="100" />
+                </div>
                 <div class="field">
                   <label for="numOptions">Options each</label>
                   <input id="numOptions" type="number" min="2" max="10" />
@@ -113,8 +117,23 @@
                   <label><input type="radio" name="difficulty" value="recall" /><span>Mostly recall</span></label>
                   <label><input type="radio" name="difficulty" value="balanced" /><span>Balanced</span></label>
                   <label><input type="radio" name="difficulty" value="challenging" /><span>Challenging</span></label>
+                  <label><input type="radio" name="difficulty" value="custom" /><span>Custom</span></label>
                 </div>
                 <p id="difficultySplit" class="fine"></p>
+                <div class="row" id="customMix" hidden>
+                  <div class="field">
+                    <label for="mixRecall">Recall</label>
+                    <input id="mixRecall" type="number" min="0" max="100" data-band="0" />
+                  </div>
+                  <div class="field">
+                    <label for="mixConceptual">Conceptual</label>
+                    <input id="mixConceptual" type="number" min="0" max="100" data-band="1" />
+                  </div>
+                  <div class="field">
+                    <label for="mixChallenging">Challenging</label>
+                    <input id="mixChallenging" type="number" min="0" max="100" data-band="2" />
+                  </div>
+                </div>
               </div>
               <div class="field">
                 <span class="label" id="levelLabel">Course level</span>
@@ -138,6 +157,13 @@
             <fieldset class="group">
               <legend>Kinds of questions</legend>
               <div id="kindChips" class="kind-groups"></div>
+              <div class="field" id="openLengthField" hidden>
+                <span class="label" id="openLengthLabel">Open-ended answers</span>
+                <div class="segmented" role="radiogroup" aria-labelledby="openLengthLabel">
+                  <label title="2 to 5 sentences, with a model answer to grade by"><input type="radio" name="openLength" value="short" /><span>Short answers</span></label>
+                  <label title="A few paragraphs, with the points a full answer makes"><input type="radio" name="openLength" value="essay" /><span>Essays</span></label>
+                </div>
+              </div>
               <p class="fine">More than one kind mixes them across the quiz. Something else in mind? Say it under Extra.</p>
               <div class="row">
                 <div class="field" id="codeLanguageField">

@@ -4,7 +4,9 @@
 
 import { QUESTION_KINDS, type PromptFields } from './prompt';
 
-export type ExampleValues = Omit<PromptFields, 'quizLanguage' | 'codeLanguage'> & Partial<Pick<PromptFields, 'codeLanguage'>>;
+/** What an example sets. Left out, the custom mix and the open-ended count and length take their defaults. */
+export type ExampleValues = Omit<PromptFields, 'quizLanguage' | 'codeLanguage' | 'customMix' | 'numOpen' | 'openLength'>
+  & Partial<Pick<PromptFields, 'codeLanguage' | 'customMix' | 'numOpen' | 'openLength'>>;
 
 export interface Example {
   department: string;

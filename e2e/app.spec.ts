@@ -1000,6 +1000,74 @@ test('equations and tables: drawn in the preview, written for Canvas, and insert
   await page.close();
 });
 
+test('a custom difficulty mix and open-ended questions (how many, short or essay), in the document and the form', async () => {
+  const page = await openApp();
+  await page.evaluate(() => chrome.storage.local.remove('qtiq:draft'));
+  await page.reload();
+  await expect(page.locator('body[data-ready="true"]')).toBeVisible();
+  await show(page, 'Build');
+  await page.locator('.write-mode button[data-mode="doc"]').click();
+  const doc = page.locator('#docView');
+  const prompt = page.locator('#promptText');
+  await page.locator('.more', { hasText: 'See and edit the prompt' }).locator('> summary').click();
+  await expect(prompt).toContainText('Number of questions: 10');
+
+  // Custom starts from the mix as it was; a band typed in sets the question count to their sum.
+  await doc.getByRole('button', { name: /^Difficulty:/ }).click();
+  await page.getByRole('option', { name: /custom/ }).click();
+  const challenging = doc.getByRole('textbox', { name: 'How many challenging questions' });
+  await expect(doc.getByRole('textbox', { name: 'How many recall questions' })).toHaveText('3');
+  await expect(challenging).toHaveText('2');
+  await challenging.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('6');
+  await expect(doc.getByRole('textbox', { name: 'How many questions' })).toHaveText('14');
+  await expect(prompt).toContainText('Number of questions: 14');
+  await expect(prompt).toContainText('- 6 challenging questions');
+  // A new question count rescales the mix, and it still adds up.
+  const count = doc.getByRole('textbox', { name: 'How many questions' });
+  await count.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('28');
+  await expect(challenging).toHaveText('12');
+  await expect(prompt).toContainText('- 6 recall questions');
+
+  // Open-ended: the Questions line says how many, and a choice of short answers or essays appears.
+  await expect(doc.getByRole('textbox', { name: 'How many open-ended questions' })).toHaveCount(0);
+  await page.locator('[data-slot="add-kind"]').click();
+  await page.locator('.slot-menu').getByRole('option', { name: /open-ended/ }).click();
+  const open = doc.getByRole('textbox', { name: 'How many open-ended questions' });
+  await expect(open).toHaveText('2');
+  await open.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('4');
+  await expect(prompt).toContainText('Number of questions: 28 (4 open-ended, 24 multiple choice)');
+  await doc.getByRole('button', { name: /^Open-ended answers:/ }).click();
+  await page.getByRole('option', { name: /essays/ }).click();
+  await expect(prompt).toContainText('Open-ended questions (exactly 4): ask for an essay');
+
+  // The form shows the same, and edits it the same way.
+  await page.locator('.write-mode button[data-mode="form"]').click();
+  await expect(page.locator('input[name="difficulty"][value="custom"]')).toBeChecked();
+  await expect(page.locator('#customMix')).toBeVisible();
+  await expect(page.locator('#difficultySplit')).toBeHidden();
+  await expect(page.locator('#mixChallenging')).toHaveValue('12');
+  await page.locator('#mixRecall').fill('0');
+  await expect(page.locator('#numQuestions')).toHaveValue('22');
+  await expect(prompt).toContainText('- 0 recall questions');
+  await expect(page.locator('#numOpen')).toHaveValue('4');
+  await expect(page.locator('input[name="openLength"][value="essay"]')).toBeChecked();
+  await page.locator('#openLengthField label', { hasText: 'Short answers' }).click();
+  await expect(prompt).toContainText('ask for a short written answer');
+  // Without open-ended, its fields go, and the prompt is a multiple-choice quiz again.
+  await page.locator('#kindChips label', { hasText: 'Open-ended' }).click();
+  await expect(page.locator('#numOpenField')).toBeHidden();
+  await expect(page.locator('#openLengthField')).toBeHidden();
+  await expect(prompt).toContainText('Write a multiple-choice quiz');
+  await page.evaluate(() => chrome.storage.local.remove('qtiq:draft'));
+  await page.close();
+});
+
 test('kinds of questions come in groups, a picture kind turns images on, and the guides fold under the prompt', async () => {
   const page = await openApp();
   await page.evaluate(() => chrome.storage.local.remove('qtiq:draft'));

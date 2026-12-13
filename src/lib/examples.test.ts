@@ -31,7 +31,7 @@ describe('department examples', () => {
     expect(all.values.kinds).toEqual(QUESTION_KINDS.map(k => k.value));
     expect(all.values.images).toBe('pictures');
     const prompt = buildPrompt({ ...DEFAULT_PROMPT_FIELDS, ...all.values });
-    expect(prompt).toContain('Open-ended questions:');
+    expect(prompt).toContain('Open-ended questions (exactly 2):');
     expect(prompt).toContain('"answer" (a model answer) in place of "options"');
     expect(prompt).toContain('"type": "picture"');
   });

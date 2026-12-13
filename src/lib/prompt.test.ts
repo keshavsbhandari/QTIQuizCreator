@@ -1,4 +1,4 @@
-import { buildPrompt, chatLink, DEFAULT_PROMPT_FIELDS, MAX_PROMPT_URL, splitDifficulty, WAIT_FOR_MATERIAL, WAIT_FOR_TEXT, buildPromptParts, GUIDES_HEADING, imagesFor, QUESTION_KINDS, type PromptFields } from './prompt';
+import { bandCounts, buildPrompt, chatLink, DEFAULT_PROMPT_FIELDS, MAX_PROMPT_URL, openCount, pickDifficulty, setBand, splitDifficulty, WAIT_FOR_MATERIAL, WAIT_FOR_TEXT, buildPromptParts, GUIDES_HEADING, imagesFor, QUESTION_KINDS, type PromptFields } from './prompt';
 import { cleanDraft, DEFAULT_DRAFT } from './storage';
 
 const build = (changes: Partial<PromptFields>) => buildPrompt({ ...DEFAULT_PROMPT_FIELDS, ...changes });
@@ -199,4 +199,100 @@ it('has a line in the prompt for every kind of question', () => {
     expect(prompt.split('Kinds of questions')[1]!.split('\n')[1]!.length).toBeGreaterThan(30);
   }
   expect(new Set(QUESTION_KINDS.map(k => k.value)).size).toBe(QUESTION_KINDS.length);
+});
+
+describe('a custom difficulty mix', () => {
+  const fields = (changes: Partial<PromptFields> = {}): PromptFields => ({ ...structuredClone(DEFAULT_PROMPT_FIELDS), ...changes });
+
+  it('starts from the mix as it stands, so no count jumps', () => {
+    const d = fields({ numQuestions: '15', difficulty: 'balanced' });
+    const before = bandCounts(d);
+    pickDifficulty(d, 'custom');
+    expect(d.difficulty).toBe('custom');
+    expect(d.customMix).toEqual(before);
+    expect(bandCounts(d)).toEqual(before);
+  });
+
+  it('sets the question count to the sum of its bands', () => {
+    const d = fields({ numQuestions: '10', difficulty: 'custom', customMix: [3, 5, 2] });
+    setBand(d, 2, 6);
+    expect(d.customMix).toEqual([3, 5, 6]);
+    expect(d.numQuestions).toBe('14');
+    expect(bandCounts(d)).toEqual([3, 5, 6]);
+    // Emptied while being retyped: counted as none.
+    setBand(d, 0, Number.NaN);
+    expect(d.numQuestions).toBe('11');
+  });
+
+  it('scales to a new question count, and always adds up to it', () => {
+    expect(splitDifficulty(20, 'custom', [2, 0, 3])).toEqual([8, 0, 12]);
+    for (let n = 1; n <= 100; n++) {
+      expect(splitDifficulty(n, 'custom', [1, 4, 2]).reduce((a, b) => a + b, 0)).toBe(n);
+    }
+  });
+
+  it('splits as balanced when it holds nothing usable', () => {
+    expect(splitDifficulty(10, 'custom', [0, 0, 0])).toEqual([3, 5, 2]);
+    expect(splitDifficulty(10, 'custom', undefined)).toEqual([3, 5, 2]);
+    expect(splitDifficulty(10, 'custom', [-1, 2, 3])).toEqual([3, 5, 2]);
+  });
+
+  it('writes its counts into the prompt', () => {
+    const prompt = build({ numQuestions: '9', difficulty: 'custom', customMix: [0, 2, 7] });
+    expect(prompt).toContain('- 0 recall questions');
+    expect(prompt).toContain('- 2 conceptual questions');
+    expect(prompt).toContain('- 7 challenging questions');
+  });
+
+  it('survives a draft saved before it, or broken', () => {
+    expect(cleanDraft({ ...DEFAULT_DRAFT, difficulty: 'custom', customMix: [1, 2, 3] }).customMix).toEqual([1, 2, 3]);
+    expect(cleanDraft({ ...DEFAULT_DRAFT, difficulty: 'custom', customMix: 'x' as unknown as [number, number, number] }).customMix).toEqual([3, 5, 2]);
+    expect(cleanDraft({ ...DEFAULT_DRAFT, customMix: [1, 2.5, 3] }).customMix).toEqual([3, 5, 2]);
+    const old = { ...DEFAULT_DRAFT } as Partial<typeof DEFAULT_DRAFT>;
+    delete old.customMix;
+    delete old.numOpen;
+    delete old.openLength;
+    const clean = cleanDraft(old as typeof DEFAULT_DRAFT);
+    expect(clean.customMix).toEqual([3, 5, 2]);
+    expect(clean.numOpen).toBe('2');
+    expect(clean.openLength).toBe('short');
+  });
+});
+
+describe('open-ended questions', () => {
+  it('are none unless that kind is chosen, and at most all of them', () => {
+    expect(openCount({ kinds: ['concepts'], numOpen: '3' }, 10)).toBe(0);
+    expect(openCount({ kinds: ['concepts', 'open'], numOpen: '3' }, 10)).toBe(3);
+    expect(openCount({ kinds: ['open'], numOpen: '30' }, 10)).toBe(10);
+    expect(openCount({ kinds: ['open'], numOpen: '' }, 10)).toBe(2);
+  });
+
+  it('asks for exactly that many, and options only for the rest', () => {
+    const prompt = build({ numQuestions: '15', numOptions: '4', kinds: ['concepts', 'open'], numOpen: '3' });
+    expect(prompt).toContain('Write a quiz of multiple-choice and open-ended questions');
+    expect(prompt).toContain('Number of questions: 15 (3 open-ended, 12 multiple choice)');
+    expect(prompt).toContain('Options per multiple-choice question: 4, exactly one correct');
+    expect(prompt).toContain('Open-ended questions (exactly 3): ask for a short written answer (2 to 5 sentences)');
+    expect(prompt).toContain('An open-ended question has "answer"');
+  });
+
+  it('can be the whole quiz', () => {
+    const prompt = build({ numQuestions: '5', kinds: ['open'], numOpen: '5' });
+    expect(prompt).toContain('Write a quiz of open-ended questions');
+    expect(prompt).toContain('Number of questions: 5, all open-ended');
+    expect(prompt).not.toContain('Options per');
+  });
+
+  it('can be essays, graded against the points a full answer makes', () => {
+    const prompt = build({ kinds: ['open'], numOpen: '2', openLength: 'essay' });
+    expect(prompt).toContain('Open-ended questions (exactly 2): ask for an essay (3 to 5 paragraphs)');
+    expect(prompt).toContain('the points a full answer makes, one per line (separated by \\n)');
+  });
+
+  it('leaves a quiz without them as it was', () => {
+    const prompt = build({ numQuestions: '10', numOpen: '4', openLength: 'essay' });
+    expect(prompt).toContain('Write a multiple-choice quiz');
+    expect(prompt).toContain('Number of questions: 10\nOptions per question: 4');
+    expect(prompt).not.toContain('open-ended');
+  });
 });

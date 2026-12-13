@@ -2,7 +2,7 @@ import './style.css';
 import { createCodeRenderer, renderCodeBlock } from '@/lib/code-html';
 import { LANGUAGES } from '@/lib/highlight';
 import { addImage, listImages, removeImage, updateImage } from '@/lib/images';
-import { buildAddPrompt, buildImagePrompt, buildPromptParts, buildRedoPrompt, chatLink, CHAT_SITES, CODE_KINDS, PRESET_FIELDS, QUESTION_KINDS, QUIZ_LANGUAGES, splitDifficulty, type ChatSite, type PromptFields, type QuestionKind } from '@/lib/prompt';
+import { buildAddPrompt, buildImagePrompt, buildPromptParts, buildRedoPrompt, chatLink, CHAT_SITES, CODE_KINDS, NEWER_FIELDS, PRESET_FIELDS, QUESTION_KINDS, QUIZ_LANGUAGES, bandCounts, pickDifficulty, planShape, setBand, usesPlan, type ChatSite, type Difficulty, type PromptFields, type QuestionKind } from '@/lib/prompt';
 import { openProjectZip, unattachedImages } from '@/lib/qti';
 import { isAddAnswer, mergeAdd, mergeRedo } from '@/lib/redo';
 import { $, applyPageTheme, downloadQuizZip, el, exportSummary, fillSelect, PAGE_THEME_KEY, pageTheme, questionCard, renderStatusBox, setupCodeThemeSelect, toast } from '@/lib/ui';
@@ -14,6 +14,7 @@ import { CLOSE_PANEL, isChatUrl, SITE_NAMES, PANEL_KEY, REDO_KEY, sourceTag, typ
 import { openTry } from './try';
 import { renderCanvasView } from './canvas-view';
 import { createConfigDoc, imagesForKind, type ConfigDoc } from './configdoc';
+import { openPlanEditor, planSummary, startPlan } from './plan-editor';
 import { startTour, TOURED_KEY } from './tour';
 import { cleanSetup, DEFAULT_DRAFT, loadDraft, setupOf, loadLibrary, loadPresets, loadSettings, onDraftChanged, onLibraryChanged, onSettingsChanged, saveDraft, saveLibrary, savePresets, saveSettings, withSaved, type Draft, type Preset, type SavedQuiz, type SavedSetup, type Settings } from '@/lib/storage';
 import { parseQuizJSON, questionKey, quizToJson, validateQuiz } from '@/lib/quiz';
@@ -47,8 +48,9 @@ let quiz: Quiz | null = null;
 let problems: string[] = [];
 const objectUrls = new Map<string, string>();
 
-const TEXT_FIELDS = ['title', 'description', 'topic', 'focus', 'numQuestions', 'numOptions', 'extra'] as const;
-const RADIO_FIELDS = ['source', 'difficulty', 'level', 'images'] as const;
+const TEXT_FIELDS = ['title', 'description', 'topic', 'focus', 'numQuestions', 'numOptions', 'numOpen', 'extra'] as const;
+const RADIO_FIELDS = ['source', 'difficulty', 'level', 'images', 'openLength'] as const;
+const MIX_INPUTS = ['mixRecall', 'mixConceptual', 'mixChallenging'] as const;
 let presets: Preset[] = [];
 
 function renderer(): RenderCode {
@@ -160,10 +162,32 @@ function renderPrompt() {
   }
   $('promptEdited').hidden = !promptEdited();
   $('topicField').hidden = draft.source !== 'topic';
-  $('codeLanguageField').hidden = !draft.kinds.some(kind => CODE_KINDS.includes(kind));
-  const n = Math.min(100, Math.max(1, Number.parseInt(draft.numQuestions, 10) || 10));
-  const [recall, conceptual, challenging] = splitDifficulty(n, draft.difficulty);
-  $('difficultySplit').textContent = `${recall} recall · ${conceptual} conceptual · ${challenging} challenging`;
+  const counts = bandCounts(draft);
+  const custom = draft.difficulty === 'custom';
+  $('difficultySplit').textContent = `${counts[0]} recall · ${counts[1]} conceptual · ${counts[2]} challenging`;
+  $('difficultySplit').hidden = custom;
+  $('customMix').hidden = !custom;
+  // The counts follow a new question count, except the one being typed in.
+  MIX_INPUTS.forEach((id, band) => {
+    const input = $<HTMLInputElement>(id);
+    if (document.activeElement !== input) {
+      input.value = String(counts[band]);
+    }
+  });
+  // A plan of the teacher's own sets the count, difficulty, kinds and open-ended questions: those settings step aside.
+  const planned = usesPlan(draft);
+  const shape = planned ? planShape(draft.plan) : null;
+  const open = draft.kinds.includes('open');
+  $('numOpenField').hidden = !open || planned;
+  $('openLengthField').hidden = !open || planned;
+  $('numQuestionsField').hidden = planned;
+  $('difficultyField').hidden = planned;
+  $('kindChips').hidden = planned;
+  $('kindsNote').hidden = planned;
+  $('kindsFromPlan').hidden = !planned;
+  $('planSummary').hidden = !planned;
+  $('planSummary').firstElementChild!.textContent = planned ? planSummary(draft.plan) : '';
+  $('codeLanguageField').hidden = !(shape ? shape.kinds : draft.kinds).some(kind => CODE_KINDS.includes(kind));
   renderChatHint();
 }
 
@@ -222,6 +246,18 @@ function fillForm() {
   }
   $<HTMLSelectElement>('codeLanguage').value = draft.codeLanguage;
   $<HTMLSelectElement>('quizLanguage').value = draft.quizLanguage;
+  for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="planOn"]')) {
+    radio.checked = (radio.value === 'mine') === usesPlan(draft);
+  }
+}
+
+/** The plan in its dialog, from the form; the form and the document catch up when it closes. */
+function editPlan() {
+  openPlanEditor(draft, promptChanged, () => {
+    fillPromptForm();
+    promptChanged();
+    $('editPlan').focus();
+  });
 }
 
 function promptChanged() {
@@ -252,7 +288,7 @@ function applyPreset(name: string) {
   const example = exampleFor(name);
   if (example) {
     // An example fills in everything, title and topic too; the quiz and code languages stay as they are.
-    Object.assign(draft, structuredClone(example.values));
+    Object.assign(draft, NEWER_FIELDS(), structuredClone(example.values));
     draft.promptEdit = '';
     draft.guidesEdit = '';
     fillPromptForm();
@@ -265,7 +301,7 @@ function applyPreset(name: string) {
   if (!preset) {
     return;
   }
-  Object.assign(draft, structuredClone(preset.values));
+  Object.assign(draft, NEWER_FIELDS(), structuredClone(preset.values));
   draft.promptEdit = '';
   draft.guidesEdit = '';
   fillPromptForm();
@@ -2358,10 +2394,36 @@ async function init() {
   for (const name of RADIO_FIELDS) {
     for (const radio of document.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`)) {
       radio.addEventListener('change', () => {
-        (draft as unknown as Record<string, string>)[name] = radio.value;
+        if (name === 'difficulty') {
+          pickDifficulty(draft, radio.value as Difficulty);
+        } else {
+          (draft as unknown as Record<string, string>)[name] = radio.value;
+        }
         promptChanged();
       });
     }
+  }
+  for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="planOn"]')) {
+    radio.addEventListener('change', () => {
+      if (radio.value === 'mine') {
+        startPlan(draft);
+        promptChanged();
+        editPlan();
+      } else {
+        draft.planOn = false;
+        promptChanged();
+      }
+    });
+  }
+  $('editPlan').addEventListener('click', editPlan);
+  for (const id of MIX_INPUTS) {
+    const input = $<HTMLInputElement>(id);
+    input.addEventListener('input', () => {
+      setBand(draft, Number(input.dataset.band), Number.parseInt(input.value, 10));
+      $<HTMLInputElement>('numQuestions').value = draft.numQuestions;
+      promptChanged();
+    });
+    input.addEventListener('blur', renderPrompt);
   }
   for (const box of document.querySelectorAll<HTMLInputElement>('input[name="kind"]')) {
     box.addEventListener('change', () => {

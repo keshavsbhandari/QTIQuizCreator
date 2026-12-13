@@ -550,6 +550,18 @@ test('wide, the cards are a deck: Preview slides over Build, leaving only its st
   await page.click('#foldBuild');
   await expect(build).not.toHaveClass(folded);
   await expect(preview).toHaveClass(folded);
+
+  // Slid away, Preview takes no room: the page ends with Build however long the quiz, at every
+  // deck width (between 701 and 980, an older rule once let it keep its full height).
+  const long = { title: 'Long', description: '', questions: Array.from({ length: 30 }, (_, i) => ({ question: `Question ${i + 1}: which one?`, options: [['Yes', '*', 'Right'], ['No', '', 'Wrong'], ['Maybe', '', 'Wrong']] })) };
+  await paste(page, JSON.stringify(long));
+  for (const width of [880, 1280]) {
+    await page.setViewportSize({ width, height: 860 });
+    await show(page, 'Build');
+    await expect(preview).toHaveClass(folded);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight - (document.getElementById('panelBuild')!.getBoundingClientRect().bottom + scrollY))).toBeLessThan(80);
+  }
+  await paste(page, '');
   await page.close();
 });
 
@@ -1177,6 +1189,93 @@ test('a question plan: made from the settings, edited row by row, the source of 
     localStorage.setItem('qtiq:write-view', 'form');
     await chrome.storage.local.remove('qtiq:draft');
   });
+  await page.close();
+});
+
+test('scoring: the same each, a total split evenly or weighted by difficulty; a question’s difficulty and points changed in Preview', async () => {
+  const page = await openApp();
+  const mc = (question: string, level: string) => ({ question, level, options: [['Yes', '*', 'Right'], ['No', '', 'Wrong']] });
+  await paste(page, JSON.stringify({
+    title: 'Forces',
+    description: '',
+    questions: [mc('What is inertia?', 'recall'), mc('A book at rest?', 'conceptual'), mc('A lift speeding up?', 'challenging'), { question: 'Explain the third law.', level: 'recall', answer: 'Pairs of forces.' }],
+  }));
+  await show(page, 'Build');
+  const note = page.locator('#exportNote');
+  // The same points each, by default.
+  await expect(page.locator('#scoring')).toHaveValue('each');
+  await expect(page.locator('#totalPoints')).toBeHidden();
+  await expect(note).toContainText('4 questions · 4 points');
+  // Preview says what the quiz is worth, too.
+  await expect(page.locator('#previewCount')).toHaveText('4 questions · 4 points');
+  // A total, split evenly.
+  await page.selectOption('#scoring', 'even');
+  await expect(page.locator('#pointsPerQuestion')).toBeHidden();
+  await expect(page.locator('#totalPoints')).toHaveValue('100');
+  await expect(note).toContainText('4 questions · 100 points, split evenly');
+  // A total, weighted: recall 1, conceptual 2, challenging 3, and the written recall one counts twice (2): of 8.
+  await page.selectOption('#scoring', 'weighted');
+  await expect(page.locator('#scoringNote')).toContainText('recall 1, conceptual 2, challenging 3');
+  await page.fill('#totalPoints', '40');
+  await page.locator('#totalPoints').press('Tab');
+  await expect(note).toContainText('40 points, weighted by difficulty');
+
+  await show(page, 'Preview');
+  const tags = page.locator('#questions .points-tag');
+  await expect(page.locator('#questions .level-tag')).toHaveText(['recall', 'conceptual', 'challenging', 'recall']);
+  await expect(tags).toHaveText(['5 pts', '10 pts', '15 pts', '10 pts']);
+  await expect(page.locator('#previewCount')).toHaveText('4 questions · 40 points');
+
+  // A question's difficulty, from its menu: the points follow (weights 3, 2, 3, 2 of 10).
+  await page.getByRole('button', { name: 'Question 1 difficulty: recall' }).click();
+  await page.getByRole('option', { name: /^challenging/ }).click();
+  await expect(page.getByRole('button', { name: 'Question 1 difficulty: challenging' })).toBeFocused();
+  await expect(tags).toHaveText(['12 pts', '8 pts', '12 pts', '8 pts']);
+
+  // Points set by hand stay; the others share the rest (24 over 3, 3, 2).
+  await page.getByRole('button', { name: /^Question 2: 8 points\. Change/ }).click();
+  const box = page.getByRole('spinbutton', { name: /^Question 2: points/ });
+  await expect(box).toHaveAttribute('placeholder', '8');
+  await box.fill('16');
+  await box.press('Enter');
+  await expect(page.locator('#toast')).toContainText('Question 2 is worth 16 points. The others share the rest.');
+  await expect(tags).toHaveText(['9 pts', '16 pts', '9 pts', '6 pts']);
+  await expect(page.locator('#previewCount')).toHaveText('4 questions · 40 points');
+  await expect(tags.nth(1)).toHaveClass(/pinned/);
+  await expect(tags.nth(1)).toBeFocused();
+  expect(await page.locator('#json').inputValue()).toContain('"points": 16');
+  // Escape leaves it as it was.
+  await tags.nth(1).click();
+  await box.fill('3');
+  await box.press('Escape');
+  await expect(tags.nth(1)).toHaveText('16 pts');
+
+  // The zip: each question its own points, the quiz their total.
+  await show(page, 'Build');
+  await expect(note).toContainText('40 points, weighted by difficulty, 1 set by hand');
+  const downloading = page.waitForEvent('download');
+  await page.click('#download');
+  const zip = await JSZip.loadAsync(readFileSync((await (await downloading).path())!));
+  const assessment = await zip.file('assessment.xml')!.async('string');
+  const meta = await zip.file('assessment/assessment_meta.xml')!.async('string');
+  expect([...assessment.matchAll(/<fieldlabel>points_possible<\/fieldlabel>\s*<fieldentry>([^<]+)<\/fieldentry>/g)].map(m => m[1])).toEqual(['9', '16', '9', '6']);
+  expect(meta).toContain('<points_possible>40.0</points_possible>');
+
+  // Emptied, a question follows the scoring again.
+  await show(page, 'Preview');
+  await tags.nth(1).click();
+  await box.fill('');
+  await box.press('Enter');
+  await expect(page.locator('#toast')).toContainText('Question 2 follows the scoring again.');
+  await expect(tags).toHaveText(['12 pts', '8 pts', '12 pts', '8 pts']);
+  // Undo edit brings back the points set by hand.
+  await page.click('#undoEdit');
+  await expect(tags.nth(1)).toHaveText('16 pts');
+
+  // Back to the same points each, for the tests that follow.
+  await show(page, 'Build');
+  await page.selectOption('#scoring', 'each');
+  await expect(page.locator('#pointsPerQuestion')).toBeVisible();
   await page.close();
 });
 

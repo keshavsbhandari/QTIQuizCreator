@@ -10,8 +10,14 @@ export interface ImageRequest {
   shows: string;
 }
 
+/** How hard a question is, as the chat labels it (or the teacher sets it): weighs its points. */
+export type QuestionLevel = 'recall' | 'conceptual' | 'challenging';
+
 export interface QuizQuestion {
   question: string;
+  level?: QuestionLevel;
+  /** Points the teacher gave this question by hand; the others follow the quiz's scoring. */
+  points?: number;
   /** None for an open-ended question, answered in writing and graded by hand. */
   options: OptionTuple[];
   /** An open-ended question's model answer (or the points a full answer makes); students see it after they submit. */

@@ -3,13 +3,17 @@
 import { cleanPlan, DEFAULT_PROMPT_FIELDS, QUESTION_KINDS, type PresetValues, type PromptFields } from './prompt';
 import { DEFAULT_THEME_ID } from './themes';
 import type { QuizSource } from './chat-quiz';
+import type { Scoring } from './scoring';
 
 export interface Settings {
   codeTheme: string;
   lineNumbers: boolean;
   fontSize: number;
   defaultLanguage: string;
+  /** How points are given: the same each, a total split evenly, or a total weighted by difficulty (see lib/scoring). */
+  scoring: Scoring;
   pointsPerQuestion: number;
+  totalPoints: number;
   allowedAttempts: number;
   shuffleAnswers: boolean;
   /** How equations go to Canvas: LaTeX for its MathJax, or its equation images. */
@@ -42,7 +46,9 @@ export const DEFAULT_SETTINGS: Settings = {
   lineNumbers: false,
   fontSize: 14,
   defaultLanguage: 'python',
+  scoring: 'each',
   pointsPerQuestion: 1,
+  totalPoints: 100,
   allowedAttempts: 1,
   shuffleAnswers: false,
   equations: 'latex',

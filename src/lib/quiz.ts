@@ -1,5 +1,6 @@
 import { fixLatexDeep, repairJsonBackslashes } from './math';
-import type { ImageRequest, Quiz, QuizQuestion } from './types';
+import { cleanPoints, LEVELS } from './scoring';
+import type { ImageRequest, QuestionLevel, Quiz, QuizQuestion } from './types';
 import { readInteractive } from './widgets/spec';
 
 /** The JSON format the AI is asked for; shown in the prompt and the help. */
@@ -97,7 +98,7 @@ export function validateQuiz(input: string | unknown): Validation {
     if (noOptions && (typeof q.answer === 'string' || q.type === 'open')) {
       // Open-ended: answered in writing, with a model answer in place of options.
       const image = imageRequest(q.image);
-      quiz.questions.push({ question: q.question, options: [], answer: typeof q.answer === 'string' ? q.answer : '', ...(image ? { image } : {}), ...interactive(q.interactive, label, problems) });
+      quiz.questions.push({ question: q.question, options: [], answer: typeof q.answer === 'string' ? q.answer : '', ...scored(q), ...(image ? { image } : {}), ...interactive(q.interactive, label, problems) });
       return;
     }
     if (!Array.isArray(q.options) || q.options.length < 2) {
@@ -131,10 +132,20 @@ export function validateQuiz(input: string | unknown): Validation {
       problems.push(`${label}: mark exactly 1 correct option with "*" (found ${correct}).`);
     }
     const image = imageRequest(q.image);
-    quiz.questions.push({ question: q.question, options, ...(image ? { image } : {}), ...interactive(q.interactive, label, problems) });
+    quiz.questions.push({ question: q.question, options, ...scored(q), ...(image ? { image } : {}), ...interactive(q.interactive, label, problems) });
   });
 
   return { quiz: problems.length ? null : quiz, problems };
+}
+
+/** A question's "level" (how hard it is) and the "points" the teacher gave it, when they make sense; otherwise left out. */
+function scored(q: Record<string, unknown>): Pick<QuizQuestion, 'level' | 'points'> {
+  const level = typeof q.level === 'string' ? q.level.trim().toLowerCase() : '';
+  const points = cleanPoints(q.points);
+  return {
+    ...(LEVELS.includes(level as QuestionLevel) ? { level: level as QuestionLevel } : {}),
+    ...(points !== null ? { points } : {}),
+  };
 }
 
 /** A question's "interactive" part, checked; its problems are the quiz's. */
@@ -170,6 +181,8 @@ export function quizToJson(quiz: Quiz): string {
       description: quiz.description,
       questions: quiz.questions.map(q => ({
         question: q.question,
+        ...(q.level ? { level: q.level } : {}),
+        ...(q.points ? { points: q.points } : {}),
         ...(isOpen(q) ? { answer: q.answer ?? '' } : { options: q.options.map(o => [o[0], o[1], o[2]]) }),
         ...(q.image ? { image: q.image } : {}),
         ...(q.interactive ? { interactive: q.interactive } : {}),

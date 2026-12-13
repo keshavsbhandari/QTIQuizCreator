@@ -7,6 +7,7 @@ import { escapeHtml, escapeXml } from './html';
 import { isOpen, questionKey, quizToJson, validateQuiz } from './quiz';
 import { equationImageMath, latexMath, type RenderMath } from './math';
 import { formatRichText } from './richtext';
+import { formatPoints, questionPoints, totalOf, type Scoring } from './scoring';
 import type { Quiz, QuizImage, QuizQuestion, RenderCode } from './types';
 import { widgetFallbackHtml } from './widgets/spec';
 import { includeNotice, studentNoticeHtml, type StudentNotice } from './widgets/notice';
@@ -14,7 +15,11 @@ import { includeNotice, studentNoticeHtml, type StudentNotice } from './widgets/
 export interface ExportOptions {
   renderCode: RenderCode;
   defaultLanguage: string;
+  /** Points for each question with 'each' scoring (the default); see lib/scoring. */
   pointsPerQuestion: number;
+  scoring?: Scoring;
+  /** The quiz's points with 'even' or 'weighted' scoring. */
+  totalPoints?: number;
   /** -1 for unlimited. */
   allowedAttempts: number;
   /** Let Canvas reshuffle answers for each student. */
@@ -133,14 +138,15 @@ export function renderQuestionHtml(
 const cdata = (html: string) => `<mattext texttype="text/html"><![CDATA[${html.replace(/]]>/g, ']]]]><![CDATA[>')}]]></mattext>`;
 
 export function buildAssessmentXML(quiz: Quiz, identifier: string, options: ExportOptions, packaged = new Map<number, PackagedImage[]>()): string {
-  const { renderCode, defaultLanguage, pointsPerQuestion, allowedAttempts, random } = options;
+  const { renderCode, defaultLanguage, allowedAttempts, random } = options;
+  const points = questionPoints(quiz, options);
   const math = mathFor(options.equations);
   const rich = (text: string) => formatRichText(text, renderCode, defaultLanguage, math);
 
   const items = quiz.questions.map((question, index) => {
     const questionId = `${identifier}_qno_${pad(index + 1)}`;
     if (isOpen(question)) {
-      return essayItem(question, index, questionId, options, packaged, math);
+      return essayItem(question, index, questionId, points[index]!, options, packaged, math);
     }
     // Shuffle so the correct answer is not always where the AI put it.
     const choices = shuffle(question.options, random).map(([text, marker, feedback], i) => ({
@@ -163,7 +169,7 @@ export function buildAssessmentXML(quiz: Quiz, identifier: string, options: Expo
             </qtimetadatafield>
             <qtimetadatafield>
               <fieldlabel>points_possible</fieldlabel>
-              <fieldentry>${pointsPerQuestion}</fieldentry>
+              <fieldentry>${formatPoints(points[index]!)}</fieldentry>
             </qtimetadatafield>
             <qtimetadatafield>
               <fieldlabel>original_answer_ids</fieldlabel>
@@ -232,8 +238,8 @@ export function buildAssessmentXML(quiz: Quiz, identifier: string, options: Expo
 }
 
 /** An open-ended question: a Canvas essay question, graded by hand; the model answer is its general feedback. */
-function essayItem(question: QuizQuestion, index: number, questionId: string, options: ExportOptions, packaged: Map<number, PackagedImage[]>, math: RenderMath): string {
-  const { renderCode, defaultLanguage, pointsPerQuestion } = options;
+function essayItem(question: QuizQuestion, index: number, questionId: string, points: number, options: ExportOptions, packaged: Map<number, PackagedImage[]>, math: RenderMath): string {
+  const { renderCode, defaultLanguage } = options;
   const images = (packaged.get(index) ?? []).map(p => ({ src: p.src, alt: p.image.alt }));
   const answer = (question.answer ?? '').trim();
   return `
@@ -246,7 +252,7 @@ function essayItem(question: QuizQuestion, index: number, questionId: string, op
             </qtimetadatafield>
             <qtimetadatafield>
               <fieldlabel>points_possible</fieldlabel>
-              <fieldentry>${pointsPerQuestion}</fieldentry>
+              <fieldentry>${formatPoints(points)}</fieldentry>
             </qtimetadatafield>
             <qtimetadatafield>
               <fieldlabel>original_answer_ids</fieldlabel>
@@ -342,8 +348,9 @@ export function buildManifestXML(images: PackagedImage[] = []): string {
 </manifest>`;
 }
 
-export function buildMetaXML(quiz: Quiz, identifier: string, options: Pick<ExportOptions, 'pointsPerQuestion' | 'allowedAttempts' | 'shuffleAnswers' | 'studentNotice' | 'extensionLink'> & { defaultLanguage?: string }): string {
-  const total = (quiz.questions.length * options.pointsPerQuestion).toFixed(1);
+export function buildMetaXML(quiz: Quiz, identifier: string, options: Pick<ExportOptions, 'pointsPerQuestion' | 'scoring' | 'totalPoints' | 'allowedAttempts' | 'shuffleAnswers' | 'studentNotice' | 'extensionLink'> & { defaultLanguage?: string }): string {
+  const sum = totalOf(questionPoints(quiz, options));
+  const total = sum.toFixed(Number.isInteger(sum * 10) ? 1 : 2);
   const description = (includeNotice(quiz, options.studentNotice) ? studentNoticeHtml(quiz, options.extensionLink || undefined) : '') +
     (quiz.description.trim() ? `<p>${escapeHtml(quiz.description.trim())}</p>` : '');
   return `<?xml version="1.0" encoding="UTF-8"?>

@@ -1,0 +1,147 @@
+<!doctype html>
+<!--
+  QTIQuiz Creator's sandbox: where the two kinds of interactive part that hold code of their own run.
+  - "html": a teacher's own page (HTML, CSS, JavaScript), written into this document.
+  - "run": JavaScript from the code runner, run in a Worker so a loop that never ends can be stopped.
+
+  What keeps it apart (the same design as BetterColab's frame.html):
+  - The manifest lists this page under "sandbox": it gets an origin of its own, no extension APIs, and no way into
+    Canvas's page, its cookies, its storage or the quiz. The frame is also made with sandbox="allow-scripts".
+  - The policy (the manifest's and the one below) lets inline scripts and styles run and data: pictures show, and
+    nothing else: no script, style, font or picture from any site, no requests, no forms, no frames.
+  Nothing here is fetched from the web; the code it runs is what the quiz holds, and it can reach nothing.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; form-action 'none'">
+<title>QTIQuiz Creator sandbox</title>
+<script>
+(function () {
+  "use strict";
+  // Says how tall the written page is, and again whenever that changes.
+  function report(id) {
+    var last = -1;
+    function say() {
+      var d = document.documentElement, b = document.body;
+      var h = Math.ceil(Math.max(d ? d.offsetHeight : 0, b ? b.scrollHeight : 0, b ? b.offsetHeight : 0));
+      if (h !== last) {
+        last = h;
+        parent.postMessage({ qqc: "size", id: id, h: h }, "*");
+      }
+    }
+    addEventListener("load", say);
+    addEventListener("resize", say);
+    try {
+      var seen = new ResizeObserver(say);
+      seen.observe(document.documentElement);
+      if (document.body) seen.observe(document.body);
+    } catch (e) { /* the interval below still asks */ }
+    setInterval(say, 1500);
+    say();
+  }
+
+  // The Worker that runs code from the code runner. console.* is sent back line by line.
+  var WORKER = "(" + function () {
+    var count = 0;
+    function show(v, depth) {
+      if (typeof v === "string") return v;
+      if (typeof v === "function") return "[Function " + (v.name || "anonymous") + "]";
+      if (v instanceof Error) return v.name + ": " + v.message;
+      if (typeof v === "bigint") return v + "n";
+      try {
+        var seen = [];
+        return JSON.stringify(v, function (k, x) {
+          if (typeof x === "bigint") return x + "n";
+          if (typeof x === "function") return "[Function]";
+          if (x && typeof x === "object") { if (seen.indexOf(x) !== -1) return "[Circular]"; seen.push(x); }
+          if (x instanceof Map) return { Map: Array.from(x.entries()) };
+          if (x instanceof Set) return { Set: Array.from(x) };
+          return x === undefined ? "undefined" : x;
+        }) || String(v);
+      } catch (e) { return String(v); }
+    }
+    function send(level, args) {
+      if (++count > 500) { if (count === 501) postMessage({ level: "info", text: "… more output was cut off." }); return; }
+      postMessage({ level: level, text: Array.prototype.map.call(args, show).join(" ") });
+    }
+    self.console = {
+      log: function () { send("log", arguments); }, info: function () { send("log", arguments); },
+      debug: function () { send("log", arguments); }, warn: function () { send("warn", arguments); },
+      error: function () { send("err", arguments); },
+      table: function (t) { send("log", [t]); }
+    };
+    onmessage = function (e) {
+      var started = Date.now();
+      Promise.resolve().then(function () {
+        return new Function("return (async () => {\n" + e.data + "\n})()")();
+      }).then(function (value) {
+        if (value !== undefined) send("info", ["← " + show(value)]);
+        postMessage({ done: true, ms: Date.now() - started });
+      }, function (err) {
+        postMessage({ level: "err", text: (err && err.name ? err.name + ": " + err.message : String(err)) });
+        postMessage({ done: true, ms: Date.now() - started, failed: true });
+      });
+    };
+  } + ")()";
+
+  var running = null;
+  function run(id, code, limit) {
+    if (running) running.terminate();
+    var url = URL.createObjectURL(new Blob([WORKER], { type: "text/javascript" }));
+    var worker;
+    try {
+      worker = new Worker(url);
+    } catch (e) {
+      parent.postMessage({ qqc: "log", id: id, level: "err", text: "This browser could not start the code runner." }, "*");
+      parent.postMessage({ qqc: "done", id: id, failed: true }, "*");
+      return;
+    }
+    URL.revokeObjectURL(url);
+    running = worker;
+    var timer = setTimeout(function () {
+      worker.terminate();
+      running = null;
+      parent.postMessage({ qqc: "log", id: id, level: "err", text: "Stopped after " + Math.round(limit / 1000) + " seconds: is there a loop that never ends?" }, "*");
+      parent.postMessage({ qqc: "done", id: id, failed: true }, "*");
+    }, limit);
+    worker.onmessage = function (e) {
+      var d = e.data || {};
+      if (d.done) {
+        clearTimeout(timer);
+        worker.terminate();
+        if (running === worker) running = null;
+        parent.postMessage({ qqc: "done", id: id, ms: d.ms, failed: !!d.failed }, "*");
+      } else {
+        parent.postMessage({ qqc: "log", id: id, level: String(d.level), text: String(d.text) }, "*");
+      }
+    };
+    worker.onerror = function (e) {
+      e.preventDefault();
+      clearTimeout(timer);
+      worker.terminate();
+      parent.postMessage({ qqc: "log", id: id, level: "err", text: e.message || "The code stopped with an error." }, "*");
+      parent.postMessage({ qqc: "done", id: id, failed: true }, "*");
+    };
+    worker.postMessage(String(code));
+  }
+
+  addEventListener("message", function onMessage(e) {
+    if (e.source !== parent || !e.data || typeof e.data !== "object") return;
+    var d = e.data;
+    if (d.qqc === "run") {
+      run(String(d.id), String(d.code), Math.min(Math.max(Number(d.limit) || 4000, 500), 15000));
+    } else if (d.qqc === "html") {
+      removeEventListener("message", onMessage);
+      var tail = "<script>(" + report + ")(" + JSON.stringify(String(d.id)) + ")<\/script>";
+      document.open();
+      document.write(String(d.html) + tail);
+      document.close();
+    }
+  });
+  parent.postMessage({ qqc: "ready" }, "*");
+})();
+</script>
+</head>
+<body></body>
+</html>

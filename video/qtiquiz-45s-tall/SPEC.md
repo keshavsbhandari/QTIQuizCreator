@@ -1,7 +1,7 @@
 GOAL:    a Canvas teacher sees one quiz go from the chat to a student's Canvas page, intact, and installs the extension.
 OUTPUT:  HyperFrames, 1920 x 1080, 30 fps (the tall cut, ../qtiquiz-45s-tall, is 1080 x 1920 from side-panel captures).
-TIME:    45 s x 30 = 1350 frames, cut to assets/music/track.mp3 (the BetterColab track, 120 BPM: drums enter at 8.0 s,
-         a break at 23.0 s returns at 24.0 s, the final hit at 40.0 s).
+TIME:    45 s x 30 = 1350 frames, cut to assets/music/track.mp3 (a calm track made for it, 85.7 BPM, soft piano and pads:
+         percussion enters on the 8.0 s downbeat, a lift at 24.0 s, it settles at 40.0 s and fades by 45 s).
 LOOK:    ground #f4f3fb flat, ink #16142a, grey #6f6c82, one accent #534ab7 (the app's violet) on one word per plate;
          highlighter #ffd166 only under the intro's "as written". Inter 900 for titles (plates 60 px, intro 104 px, end
          wordmark 120 px, tracking -2%), Inter 700 for the small lines (30 px). Medium: the product's own screens,
@@ -21,7 +21,7 @@ SHOTS:   0.0-4.0   intro: "decktly.app presents" / "AI helps you create your qui
          15.0-18.0 code: the code question, colored, push in
          18.0-22.4 points: click Q1's points, type 20, Enter; the total stays 60
          22.4-24.0 export: Download .zip, clicked
-         24.0-28.6 canvas (the music's return): the "ready" line, then the launcher moved by a student
+         24.0-28.6 canvas (the music's lift): the "ready" line, then the launcher moved by a student
          28.6-33.0 essay: an answer typed, an equation drawn as it is typed
          33.0-35.6 dark: the dock's moon, clicked
          35.6-39.4 try: Try it, the right answer picked

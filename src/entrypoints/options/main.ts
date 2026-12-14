@@ -26,6 +26,7 @@ import { INTERACTIVE_KINDS, INTERACTIVE_TEMPLATES, readInteractive, type Interac
 import { mountInteractive, type WidgetHandle } from '@/lib/widgets/mount';
 import { sandboxUrl } from '@/lib/widgets/hydrate';
 import { includeNotice } from '@/lib/widgets/notice';
+import { mountPoweredBy } from '@/lib/decktly';
 import { cleanPoints, formatPoints, pointsLabel, questionPoints, totalOf, type Scoring } from '@/lib/scoring';
 import { closeMenu, menuOpenFor, openMenu, type Choice } from './slot-menu';
 
@@ -2886,4 +2887,5 @@ async function init() {
   }
 }
 
+mountPoweredBy();
 void init();

@@ -2,6 +2,9 @@ import './style.css';
 import { isChatUrl, SITE_NAMES } from '@/lib/chat-quiz';
 import { EDU_ORIGIN } from '@/lib/canvas/hosts';
 import { showShortcut } from '@/lib/shortcut';
+import { mountPoweredBy } from '@/lib/decktly';
+
+mountPoweredBy();
 
 // The toolbar popup, shown on pages that are not a chat: the app belongs beside ChatGPT, Claude or Gemini.
 const theme = localStorage.getItem('qtiq:page-theme');

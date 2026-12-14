@@ -1,0 +1,250 @@
+{
+  "title": "Projectile Motion, in Python",
+  "description": "Week 5 check: launch angle, range and a first simulation",
+  "questions": [
+    {
+      "question": "Use the launcher above. On flat ground, which launch angle sends the ball farthest?",
+      "level": "conceptual",
+      "interactive": {
+        "kind": "explorer",
+        "title": "Projectile launcher",
+        "prompt": "Move the sliders and watch the path change.",
+        "params": [
+          {
+            "name": "v0",
+            "label": "Launch speed",
+            "min": 5,
+            "max": 40,
+            "step": 1,
+            "value": 28,
+            "unit": "m/s"
+          },
+          {
+            "name": "theta",
+            "label": "Angle",
+            "min": 5,
+            "max": 85,
+            "step": 1,
+            "value": 45,
+            "unit": "°"
+          }
+        ],
+        "outputs": [
+          {
+            "label": "Range",
+            "expr": "v0^2 * sin(2*deg(theta)) / 9.8",
+            "unit": "m",
+            "digits": 1
+          },
+          {
+            "label": "Peak height",
+            "expr": "(v0*sin(deg(theta)))^2 / (2*9.8)",
+            "unit": "m",
+            "digits": 1
+          },
+          {
+            "label": "Time in the air",
+            "expr": "2*v0*sin(deg(theta)) / 9.8",
+            "unit": "s",
+            "digits": 2
+          }
+        ],
+        "plot": {
+          "curves": [
+            {
+              "expr": "x*tan(deg(theta)) - 9.8*x^2/(2*(v0*cos(deg(theta)))^2)",
+              "label": "Path"
+            }
+          ],
+          "x": {
+            "name": "x",
+            "min": 0,
+            "max": 100,
+            "label": "Distance (m)"
+          },
+          "y": {
+            "min": 0,
+            "max": 45,
+            "label": "Height (m)"
+          }
+        }
+      },
+      "options": [
+        [
+          "45°",
+          "*",
+          "Right: sin 2θ is largest when 2θ = 90°."
+        ],
+        [
+          "30°",
+          "",
+          "Try it: 45° goes farther."
+        ],
+        [
+          "60°",
+          "",
+          "60° goes as far as 30°, not farther."
+        ],
+        [
+          "75°",
+          "",
+          "Steep shots go high, not far."
+        ]
+      ]
+    },
+    {
+      "question": "What does this code print?\n\n```python\nimport math\n\ndef flight_range(v0, angle, g=9.8):\n    theta = math.radians(angle)\n    return v0 ** 2 * math.sin(2 * theta) / g\n\nfor angle in (30, 45, 60):\n    print(angle, round(flight_range(14, angle)))\n```",
+      "level": "challenging",
+      "options": [
+        [
+          "30 17\n45 20\n60 17",
+          "*",
+          "Right: 30° and 60° land at the same distance."
+        ],
+        [
+          "30 10\n45 20\n60 30",
+          "",
+          "The range is not proportional to the angle."
+        ],
+        [
+          "30 17\n45 20\n60 23",
+          "",
+          "Check sin(120°): it equals sin(60°)."
+        ],
+        [
+          "An error: math.sin takes degrees",
+          "",
+          "math.radians converts the angle first."
+        ]
+      ]
+    },
+    {
+      "question": "On flat ground the range is $$R = \\frac{v_0^2 \\sin 2\\theta}{g}$$ If the launch speed \\(v_0\\) doubles and the angle stays the same, what happens to the range?",
+      "level": "recall",
+      "options": [
+        [
+          "It becomes 4 times as long",
+          "*",
+          "Right: R grows with the square of v0."
+        ],
+        [
+          "It doubles",
+          "",
+          "R depends on v0 squared."
+        ],
+        [
+          "It grows by √2",
+          "",
+          "That would be R proportional to the square root of v0."
+        ],
+        [
+          "It stays the same",
+          "",
+          "Only g and the angle would keep it."
+        ]
+      ]
+    },
+    {
+      "question": "A class measured one launcher at five angles. Which angle gave the longest range?",
+      "level": "recall",
+      "interactive": {
+        "kind": "data",
+        "title": "Lab results: one launcher, five angles",
+        "prompt": "Sort the table, then compare the ranges.",
+        "columns": [
+          "Angle (°)",
+          "Range (m)",
+          "Peak height (m)"
+        ],
+        "rows": [
+          [
+            15,
+            29.1,
+            2
+          ],
+          [
+            30,
+            50.6,
+            7.3
+          ],
+          [
+            45,
+            58.4,
+            14.6
+          ],
+          [
+            60,
+            50.4,
+            21.9
+          ],
+          [
+            75,
+            29.3,
+            27.2
+          ]
+        ],
+        "chart": {
+          "type": "line",
+          "x": "Angle (°)",
+          "y": [
+            "Range (m)"
+          ]
+        }
+      },
+      "options": [
+        [
+          "45°",
+          "*",
+          "Right: 58.4 m."
+        ],
+        [
+          "60°",
+          "",
+          "50.4 m: shorter than 45°."
+        ],
+        [
+          "75°",
+          "",
+          "The highest peak, but a short range."
+        ],
+        [
+          "30°",
+          "",
+          "50.6 m: shorter than 45°."
+        ]
+      ]
+    },
+    {
+      "question": "Explain why 45° gives the longest range on flat ground, and say how air resistance would change the best angle. Use the range formula in your answer.",
+      "level": "challenging",
+      "options": [],
+      "answer": "The range is R = v0² sin 2θ / g. For a given speed it depends on the angle only through sin 2θ, which is largest (1) when 2θ = 90°, that is θ = 45°. Angles the same distance either side of 45° (30° and 60°) give the same range. With air resistance the ball loses speed along its path, more on a long, high flight, so the best angle is lower than 45°."
+    },
+    {
+      "question": "Which change makes this loop print the time in the air for each angle?\n\n```python\nfor angle in range(15, 90, 15):\n    theta = math.radians(angle)\n    t = ...\n    print(angle, round(t, 2))\n```",
+      "level": "conceptual",
+      "options": [
+        [
+          "t = 2 * v0 * math.sin(theta) / g",
+          "*",
+          "Right: up and back down, each v0 sin θ / g."
+        ],
+        [
+          "t = v0 * math.cos(theta) / g",
+          "",
+          "That uses the sideways speed."
+        ],
+        [
+          "t = v0 ** 2 * math.sin(2 * theta) / g",
+          "",
+          "That is the range, in meters."
+        ],
+        [
+          "t = 2 * v0 / g",
+          "",
+          "Only true for a launch straight up."
+        ]
+      ]
+    }
+  ]
+}

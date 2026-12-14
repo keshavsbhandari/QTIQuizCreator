@@ -316,6 +316,7 @@ test('one click turns it on for every school Canvas on .edu: in the toolbar popu
   await popup.goto(`chrome-extension://${extId}/popup.html`);
   await expect(popup.getByText('Taking a quiz on your school\'s Canvas?')).toBeVisible();
   await expect(popup.getByRole('button', { name: 'Turn on for school Canvas (.edu)' })).toBeVisible();
+  await expect(popup.locator('a.powered-by')).toHaveAttribute('href', 'https://decktly.app');
   await popup.close();
   const app = await context.newPage();
   await app.goto(`chrome-extension://${extId}/options.html`);

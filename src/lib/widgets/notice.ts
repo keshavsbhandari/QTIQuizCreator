@@ -4,6 +4,7 @@
 // the Canvas content script hides it and shows a short "ready" line in its place.
 
 import { escapeHtml } from '../html';
+import { DECKTLY_URL, POWERED_TEXT } from '../decktly';
 import type { Quiz } from '../types';
 
 /** When the exported quiz carries the notice. */
@@ -55,6 +56,6 @@ export function studentNoticeHtml(quiz: Quiz, link = DEFAULT_EXTENSION_LINK): st
     `<li>Install <a href="${escapeHtml(href)}" target="_blank" rel="noopener">QTIQuiz Creator</a> and make sure it is turned on. If this page's address does not end in instructure.com, also click its icon in Chrome's toolbar and turn it on for your school's Canvas.</li>` +
     `<li>Reload this page. When this box turns into a green “QTIQuiz Creator is on” line, start the quiz.</li>` +
     `</ol>` +
-    `<p style="margin:0;font-size:0.85em;color:#6b5a2c;">${escapeHtml(NOTICE_END)} It goes away by itself once the extension is on.</p>` +
+    `<p style="margin:0;font-size:0.85em;color:#6b5a2c;">${escapeHtml(NOTICE_END)} It goes away by itself once the extension is on. <a href="${DECKTLY_URL}" target="_blank" rel="noopener" style="color:#6b5a2c;">${POWERED_TEXT}</a></p>` +
     `</div>`;
 }

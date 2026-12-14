@@ -161,8 +161,8 @@ if TALL:
 """
 else:
     intro_css = f"""
-#intro-by {{ position: absolute; left: 192px; top: 306px; font: 700 40px/1 Inter, sans-serif; color: {ACCENT}; letter-spacing: .01em; }}
-#intro-l1, #intro-l2 {{ position: absolute; left: 192px; font: 900 104px/1.05 Inter, sans-serif; color: {INK}; letter-spacing: -.025em; white-space: nowrap; }}
+#intro-by {{ position: absolute; left: 160px; top: 306px; font: 700 40px/1 Inter, sans-serif; color: {ACCENT}; letter-spacing: .01em; }}
+#intro-l1, #intro-l2 {{ position: absolute; left: 160px; font: 900 96px/1.05 Inter, sans-serif; color: {INK}; letter-spacing: -.025em; white-space: nowrap; }}
 #intro-l1 {{ top: 392px; }} #intro-l2 {{ top: 516px; }}
 """
 intro_css += f"""
@@ -171,7 +171,7 @@ intro_css += f"""
 #intro-hl {{ position: absolute; left: -6px; right: -6px; bottom: 6px; height: 26px; background: {MARK}; z-index: -1; transform-origin: 0 50%; }}
 """
 intro_body = """    <div id="intro-by">decktly.app presents</div>
-    <div id="intro-l1">The AI writes your quiz.</div>
+    <div id="intro-l1">AI helps you create your quiz.</div>
     <div id="intro-l2"><span class="iw">Canvas</span> <span class="iw">gets</span> <span class="iw">it</span> <span class="iw" id="intro-as"><span id="intro-hl"></span>as written.</span></div>"""
 intro_js = """
     tl.set("#intro-hl", { scaleX: 0 }, 0);

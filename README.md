@@ -1,6 +1,6 @@
 # QTIQuiz Creator
 
-A Chrome extension for Canvas instructors. Write a quiz with ChatGPT, Claude or Gemini, preview it with colored code, equations and images, and download a QTI `.zip` that Canvas imports as a quiz. With the extension on, the quiz comes alive on Canvas too: questions can carry **interactive parts** students explore before they answer, and open-ended answers get a **real editor** with headings, lists, code and equations.
+A Chrome extension for Canvas instructors. AI helps you create your quiz: work with ChatGPT, Claude or Gemini, preview it with colored code, equations and images, and download a QTI `.zip` that Canvas imports as a quiz. With the extension on, the quiz comes alive on Canvas too: questions can carry **interactive parts** students explore before they answer, and open-ended answers get a **real editor** with headings, lists, code and equations.
 
 Everything runs in your browser. The extension talks to no server and loads no code from anywhere: everything it runs is in the package. It asks for `storage`, `sidePanel` and `scripting`. It runs on chatgpt.com, claude.ai and gemini.google.com only to put your prompt in the message box when you ask, and to find the quiz in the replies of chats it wrote into; and on Canvas (`*.instructure.com`; every school Canvas on `.edu` once you turn it on with one click, where it first checks that a page is Canvas and leaves any other site alone; and any other school address you add) to draw interactive parts, equations and the answer editor.
 

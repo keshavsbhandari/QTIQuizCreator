@@ -187,7 +187,7 @@ test('promo tiles', async () => {
         <div class="icon" style="width:92px;height:92px;"><img src="${icon}" width="76" height="76"></div>
         <div class="name" style="font-size:46px;">QTIQuiz Creator</div>
       </div>
-      <div class="name" style="font-size:40px;line-height:1.12;margin-bottom:18px;">AI-written quizzes,<br>ready for Canvas.</div>
+      <div class="name" style="font-size:40px;line-height:1.12;margin-bottom:18px;">AI helps you create<br>your Canvas quiz.</div>
       <div class="tag" style="font-size:21px;line-height:1.45;margin-bottom:30px;">Colored code, equations and interactive parts students explore, in a QTI zip Canvas imports.</div>
       <div class="chips" style="font-size:16px;"><span class="chip">ChatGPT</span><span class="chip">Claude</span><span class="chip">Gemini</span><span class="chip to">→ Canvas</span></div>
     </div>
@@ -206,7 +206,7 @@ test('promo tiles', async () => {
         <div class="icon" style="width:50px;height:50px;"><img src="${icon}" width="42" height="42"></div>
         <div class="name" style="font-size:23px;">QTIQuiz Creator</div>
       </div>
-      <div class="name" style="font-size:22px;line-height:1.15;margin-bottom:10px;">AI quizzes,<br>ready for Canvas.</div>
+      <div class="name" style="font-size:22px;line-height:1.15;margin-bottom:10px;">AI helps you create<br>Canvas quizzes.</div>
       <div class="tag" style="font-size:13px;line-height:1.4;width:180px;">Code, equations and interactive parts, in one QTI zip.</div>
     </div>
   </div>`);

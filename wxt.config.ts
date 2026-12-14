@@ -23,7 +23,7 @@ export default defineConfig({
   publicDir: 'src/public',
   manifest: {
     name: 'QTIQuiz Creator',
-    description: 'Turn AI-written quiz questions into a Canvas quiz, with colored code and images. Exports a QTI zip to import.',
+    description: 'AI helps you create your Canvas quiz with ChatGPT, Claude or Gemini: colored code, equations and images, exported as a QTI zip.',
     // storage: settings, the draft quiz and a quiz sent from a chat. sidePanel: the app opens there,
     // from the toolbar icon, the shortcut, or "View questions" on a chat reply. The chat sites are the
     // ones the content script already runs on; the host permission lets the shortcut see that the tab

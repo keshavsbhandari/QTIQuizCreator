@@ -14,7 +14,7 @@ OBJECTS: the step 1 document, the question plan, the Preview deck sliding in, th
 MOTION:  arrivals expo.out 0.38 s; camera power2.inOut 0.5-0.8 s; exits power3.in 0.16 s; product frames change by a
          cut when the UI changes them (a key, a slider) and by an 8 px blur swap otherwise; Preview arrives the way the
          deck slides it, from the right, power2.inOut 0.55 s.
-SHOTS:   0.0-4.0   intro: "decktly.app presents" / "The AI writes your quiz." / "Canvas gets it as written."
+SHOTS:   0.0-4.0   intro: "decktly.app presents" / "AI helps you create your quiz." / "Canvas gets it as written."
          4.0-8.0   build: step 1 as a document, push in; click Edit plan; the plan, question by question
          8.0-11.0  arrive (drums): step 2 waiting; Preview slides over Build with the quiz
          11.0-15.0 launch: the launcher's angle dragged 20 -> 70, its path redrawn

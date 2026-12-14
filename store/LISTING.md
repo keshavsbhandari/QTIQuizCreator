@@ -178,9 +178,7 @@ The extension talks to no server of its own.
 
 ## Before submitting
 
-- `privacy.html` at the repository root is an older draft (placeholders, no Gemini or Canvas). The policy to link is
-  the gist above; update or remove `privacy.html` so the two cannot disagree.
 - `DEFAULT_EXTENSION_LINK` (`src/lib/widgets/notice.ts`) is the store's search page for "QTIQuiz Creator". Once the
   listing is live, change it to the item's own URL so the notice students see links straight to it.
-- The test instructions link `store/showcase-quiz.json` on `main`: merge this branch before submitting.
+- The test instructions link `store/showcase-quiz.json` on `main`; it is there now.
 - The version is 0.5.0 (`package.json`). The store takes no new package while one is in review.

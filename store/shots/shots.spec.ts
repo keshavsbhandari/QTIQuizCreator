@@ -7,6 +7,7 @@ import { chromium, expect, test, type BrowserContext, type Page } from '@playwri
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { POWERED_SVG } from '../../src/lib/decktly';
 import { readQuizZip, takePage, URL_TAKE, type ZipItem } from './canvas-page';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -174,6 +175,7 @@ test('promo tiles', async () => {
     .card { position: absolute; border-radius: 18px; overflow: hidden; background: #fff;
       box-shadow: 0 30px 80px rgba(12, 8, 60, .55), 0 0 0 1px rgba(255,255,255,.35); }
     .card img { display: block; width: 100%; }
+    .pb svg { display: block; width: 100%; height: auto; border-radius: 6px; box-shadow: 0 6px 18px rgba(12,8,60,.3); }
     .icon { background: #fff; border-radius: 22%; box-shadow: 0 10px 30px rgba(12,8,60,.35); display: grid; place-items: center; }
   </style>`;
 
@@ -187,9 +189,10 @@ test('promo tiles', async () => {
         <div class="icon" style="width:92px;height:92px;"><img src="${icon}" width="76" height="76"></div>
         <div class="name" style="font-size:46px;">QTIQuiz Creator</div>
       </div>
-      <div class="name" style="font-size:40px;line-height:1.12;margin-bottom:18px;">AI-written quizzes,<br>ready for Canvas.</div>
+      <div class="name" style="font-size:40px;line-height:1.12;margin-bottom:18px;">AI helps you create<br>your Canvas quiz.</div>
       <div class="tag" style="font-size:21px;line-height:1.45;margin-bottom:30px;">Colored code, equations and interactive parts students explore, in a QTI zip Canvas imports.</div>
       <div class="chips" style="font-size:16px;"><span class="chip">ChatGPT</span><span class="chip">Claude</span><span class="chip">Gemini</span><span class="chip to">→ Canvas</span></div>
+      <div class="pb" style="margin-top:34px;width:236px;">${POWERED_SVG}</div>
     </div>
     <div class="card" style="width:640px;left:700px;top:64px;transform:rotate(-2.5deg);"><img src="${canvasShot}"></div>
   </div>`);
@@ -206,9 +209,10 @@ test('promo tiles', async () => {
         <div class="icon" style="width:50px;height:50px;"><img src="${icon}" width="42" height="42"></div>
         <div class="name" style="font-size:23px;">QTIQuiz Creator</div>
       </div>
-      <div class="name" style="font-size:22px;line-height:1.15;margin-bottom:10px;">AI quizzes,<br>ready for Canvas.</div>
+      <div class="name" style="font-size:22px;line-height:1.15;margin-bottom:10px;">AI helps you create<br>Canvas quizzes.</div>
       <div class="tag" style="font-size:13px;line-height:1.4;width:180px;">Code, equations and interactive parts, in one QTI zip.</div>
     </div>
+    <div class="pb" style="position:absolute;left:28px;bottom:16px;width:150px;">${POWERED_SVG}</div>
   </div>`);
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(ROOT, 'store', 'promo-small-440x280.png') });

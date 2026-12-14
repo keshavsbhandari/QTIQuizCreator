@@ -35,14 +35,9 @@ QTIQuiz Creator
 The dashboard takes the name and the summary from the package's `manifest.json` (`name` and `description`, in
 `wxt.config.ts`).
 
-**Summary** (132 characters at most; the manifest's is 109)
+**Summary** (132 characters at most; the manifest's is 127)
 
-Turn AI-written quiz questions into a Canvas quiz, with colored code and images. Exports a QTI zip to import.
-
-A summary that also names what is new since it was written, if you want it (120 characters; change the manifest's
-`description` to it):
-
-Make Canvas quizzes with ChatGPT, Claude or Gemini: colored code, equations, interactive parts and essays, as a QTI zip.
+AI helps you create your Canvas quiz with ChatGPT, Claude or Gemini: colored code, equations and images, exported as a QTI zip.
 
 **Category**
 
@@ -55,7 +50,7 @@ English
 **Description**
 
 ```
-QTIQuiz Creator turns a quiz written by ChatGPT, Claude or Gemini into a Canvas quiz, as it was written: code keeps its colors and indents, equations stay equations, pictures come along, and interactive parts students can move work inside the quiz. Describe the quiz, the AI writes it, you check it, and Canvas imports one zip.
+AI helps you create your quiz. Work with ChatGPT, Claude or Gemini, and QTIQuiz Creator makes the result a Canvas quiz, exactly as you approved it: code keeps its colors and indents, equations stay equations, pictures come along, and interactive parts students can move work inside the quiz. You describe the quiz, the AI helps you draft it, you check and edit every question, and Canvas imports one zip.
 
 HOW IT WORKS
 1. Describe the quiz in a short document: the topic or your notes, how many questions, how hard, the language and course level. Plan it question by question if you like.
@@ -94,7 +89,7 @@ Made by Decktly (decktly.app).
 **Single purpose**
 
 ```
-QTIQuiz Creator turns quiz questions written by an AI chat (ChatGPT, Claude or Gemini) into a Canvas quiz file (a QTI zip) the teacher imports into Canvas, and shows that quiz's code, equations, interactive parts and answer editor on Canvas.
+QTIQuiz Creator helps teachers create a quiz with an AI chat (ChatGPT, Claude or Gemini) and turns it into a Canvas quiz file (a QTI zip) the teacher imports into Canvas, and shows that quiz's code, equations, interactive parts and answer editor on Canvas.
 ```
 
 **Permission justifications**

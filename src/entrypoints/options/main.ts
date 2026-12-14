@@ -384,7 +384,7 @@ function renderChatHint() {
   const material = draft.source === 'topic' ? '' : `Attach${draft.source === 'text' ? ' or paste' : ''} your material, then send. `;
   $('chatHint').textContent = chatTab
     ? `The prompt goes into the message box of the ${chatTab.site} tab; nothing is sent until you send it. ${material}When the quiz arrives, it opens here.`
-    : `${material || 'The AI writes the quiz straight away. '}The prompt is also copied, in case the site opens with an empty message box. When the reply arrives, click View questions on its code block, or paste it into step 2.`;
+    : `${material || 'The AI starts on the quiz straight away. '}The prompt is also copied, in case the site opens with an empty message box. When the reply arrives, click View questions on its code block, or paste it into step 2.`;
 }
 
 /** Puts text in the message box of the chat in front; false if that did not work. */
@@ -1486,7 +1486,7 @@ function tour() {
   startTour([
     {
       title: 'Welcome to QTIQuiz Creator',
-      text: 'It turns quiz questions written by ChatGPT, Claude or Gemini into a Canvas quiz, with code that keeps its colors and indentation. Here is how it works, in six stops.',
+      text: 'AI helps you create your quiz: work with ChatGPT, Claude or Gemini, and it becomes a Canvas quiz, with code that keeps its colors and indentation. Here is how it works, in six stops.',
     },
     {
       before: () => {

@@ -161,8 +161,8 @@ if TALL:
 """
 else:
     intro_css = f"""
-#intro-by {{ position: absolute; left: 192px; top: 306px; font: 700 40px/1 Inter, sans-serif; color: {ACCENT}; letter-spacing: .01em; }}
-#intro-l1, #intro-l2 {{ position: absolute; left: 192px; font: 900 104px/1.05 Inter, sans-serif; color: {INK}; letter-spacing: -.025em; white-space: nowrap; }}
+#intro-by {{ position: absolute; left: 160px; top: 306px; font: 700 40px/1 Inter, sans-serif; color: {ACCENT}; letter-spacing: .01em; }}
+#intro-l1, #intro-l2 {{ position: absolute; left: 160px; font: 900 96px/1.05 Inter, sans-serif; color: {INK}; letter-spacing: -.025em; white-space: nowrap; }}
 #intro-l1 {{ top: 392px; }} #intro-l2 {{ top: 516px; }}
 """
 intro_css += f"""
@@ -171,7 +171,7 @@ intro_css += f"""
 #intro-hl {{ position: absolute; left: -6px; right: -6px; bottom: 6px; height: 26px; background: {MARK}; z-index: -1; transform-origin: 0 50%; }}
 """
 intro_body = """    <div id="intro-by">decktly.app presents</div>
-    <div id="intro-l1">The AI writes your quiz.</div>
+    <div id="intro-l1">AI helps you create your quiz.</div>
     <div id="intro-l2"><span class="iw">Canvas</span> <span class="iw">gets</span> <span class="iw">it</span> <span class="iw" id="intro-as"><span id="intro-hl"></span>as written.</span></div>"""
 intro_js = """
     tl.set("#intro-hl", { scaleX: 0 }, 0);
@@ -410,6 +410,8 @@ if TALL:
 #end-name {{ font: 900 108px/1 Inter, sans-serif; color: {INK}; letter-spacing: -.03em; text-align: center; }}
 #end-line {{ position: absolute; left: 80px; right: 80px; top: 1040px; text-align: center; font: 800 64px/1.15 Inter, sans-serif; color: {INK}; letter-spacing: -.015em; }}
 #end-cta {{ position: absolute; left: 80px; right: 80px; top: 1220px; text-align: center; font: 700 40px/1.3 Inter, sans-serif; color: {GREY}; }}
+#end-pb {{ position: absolute; left: 0; right: 0; top: 1470px; display: flex; justify-content: center; }}
+#end-pb svg {{ width: 510px; height: auto; display: block; }}
 """
 else:
     end_css = f"""
@@ -420,6 +422,8 @@ else:
 #end-name {{ font: 900 120px/1 Inter, sans-serif; color: {INK}; letter-spacing: -.03em; white-space: nowrap; }}
 #end-line {{ position: absolute; left: 0; right: 0; top: 640px; text-align: center; font: 800 60px/1.1 Inter, sans-serif; color: {INK}; letter-spacing: -.015em; }}
 #end-cta {{ position: absolute; left: 0; right: 0; top: 760px; text-align: center; font: 700 34px/1.2 Inter, sans-serif; color: {GREY}; }}
+#end-pb {{ position: absolute; left: 0; right: 0; top: 880px; display: flex; justify-content: center; }}
+#end-pb svg {{ width: 432px; height: auto; display: block; }}
 """
 end_css += f"""
 .ew {{ display: inline-block; opacity: 0; }}
@@ -427,10 +431,14 @@ end_css += f"""
 #end-hl {{ position: absolute; left: -6px; right: -6px; bottom: 4px; height: 20px; background: {MARK}; z-index: -1; transform-origin: 0 50%; }}
 """
 line_words = "From the chat to Canvas,".split(" ")
+# "Powered by Decktly.app": the badge the app shows (src/lib/decktly.ts, exported to build/powered-by-decktly.svg), set in Inter.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "powered-by-decktly.svg")) as f:
+    POWERED = f.read().replace("-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif", "Inter, sans-serif")
 end_body = f"""    <div id="end-by">decktly.app presents</div>
     <div id="end-lock"><div id="end-icon"><img src="assets/icon.png" alt="" /></div><div id="end-name">QTIQuiz Creator</div></div>
     <div id="end-line">{" ".join(f'<span class="ew">{w}</span>' for w in line_words)} <span class="ew" id="end-as"><span id="end-hl"></span>as written.</span></div>
-    <div id="end-cta">Free Chrome extension for Canvas teachers · works with ChatGPT, Claude and Gemini</div>"""
+    <div id="end-cta">Free Chrome extension for Canvas teachers · works with ChatGPT, Claude and Gemini</div>
+    <div id="end-pb">{POWERED}</div>"""
 end_js = """
     tl.set("#end-hl", { scaleX: 0 }, 0);
     tl.fromTo("#end-by", { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power2.out" }, 0.1);
@@ -439,6 +447,7 @@ end_js = """
     tl.fromTo("#end-line .ew", { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.14, stagger: 0.09, ease: "power2.out" }, 1.25);
     tl.to("#end-hl", { scaleX: 1, duration: 0.35, ease: "power3.out" }, 1.85);
     tl.fromTo("#end-cta", { opacity: 0, filter: "blur(6px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power2.out" }, 2.2);
+    tl.fromTo("#end-pb", { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.35, ease: "power2.out" }, 2.6);
 """
 SCENES.append(("end", 5.6, scene("end", end_body, end_js, end_css)))
 EVENTS += [("whoosh", "end", 0.0, 0.4)]
@@ -454,7 +463,7 @@ for cid, dur, html in SCENES:
     hosts.append(f'      <div id="{cid}" data-composition-id="{cid}" data-composition-src="compositions/{cid}.html" data-start="{round(t, 3)}" data-duration="{dur}" data-track-index="1" data-track-kind="graphics" data-width="{W}" data-height="{H}"></div>')
     t += dur
 TOTAL = round(t, 3)
-# The music's hits: drums at 8.0 s (the quiz arrives), the return at 24.0 s (Canvas), the final hit at 40.0 s (the icon).
+# The music's cues: percussion enters on the downbeat at 8.0 s (the quiz arrives), the lift at 24.0 s (Canvas), the settle at 40.0 s (the icon).
 assert abs(STARTS["arrive"] - 8.0) < 0.01 and abs(STARTS["canvas"] - 24.0) < 0.01 and abs(STARTS["end"] + 0.6 - 40.0) < 0.01 and abs(TOTAL - 45) < 0.01, STARTS
 
 F = 1 / 30
@@ -469,7 +478,8 @@ for i, (name, sid, at, vol) in sorted(enumerate(EVENTS), key=lambda e: STARTS[e[
         lane_free.append(0)
     lane_free[lane] = start + DUR[name]
     audio.append(f'      <audio id="sfx-{i:02d}" class="clip" src="assets/sfx/{name}.mp3" data-start="{start}" data-duration="{DUR[name]}" data-track-index="{3 + lane}" data-volume="{vol}"></audio>')
-# The music: the BetterColab film's original track (Creative Claw, ElevenLabs Music v2.5, 45 s, 120 BPM, instrumental).
+# The music: a calm track made for this film (Creative Claw, ElevenLabs Music v2.5 with a timed plan, 85.7 BPM, instrumental),
+# its first 0.5 s trimmed so the 8.5 s downbeat lands on the 8.0 s cut, raised 4 dB (-14.1 LUFS).
 audio.append(f'      <audio id="music" class="clip" src="assets/music/track.mp3" data-start="0" data-duration="{TOTAL}" data-track-index="2" data-volume="0.8"></audio>')
 
 index = f"""<!doctype html>

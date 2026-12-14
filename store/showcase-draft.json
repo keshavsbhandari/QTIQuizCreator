@@ -1,0 +1,69 @@
+{
+  "title": "Projectile Motion, in Python",
+  "description": "Week 5 check: launch angle, range and a first simulation",
+  "source": "topic",
+  "topic": "Projectile motion on flat ground, and simulating it in Python",
+  "focus": "launch angle and range, the range formula, time in the air, reading lab data, Python functions and loops",
+  "numQuestions": "6",
+  "numOptions": "4",
+  "difficulty": "balanced",
+  "customMix": [
+    2,
+    2,
+    2
+  ],
+  "level": "intro",
+  "kinds": [
+    "explore-model",
+    "code-output",
+    "math",
+    "read-data",
+    "concepts",
+    "complete-code"
+  ],
+  "numOpen": "1",
+  "openLength": "short",
+  "planOn": true,
+  "plan": [
+    {
+      "kind": "explore-model",
+      "band": "conceptual",
+      "format": "options",
+      "note": "the angle that goes farthest"
+    },
+    {
+      "kind": "code-output",
+      "band": "challenging",
+      "format": "options",
+      "note": "a range function in a loop"
+    },
+    {
+      "kind": "math",
+      "band": "recall",
+      "format": "options",
+      "note": "doubling the launch speed"
+    },
+    {
+      "kind": "read-data",
+      "band": "recall",
+      "format": "options",
+      "note": "lab ranges at five angles"
+    },
+    {
+      "kind": "concepts",
+      "band": "challenging",
+      "format": "short",
+      "note": "why 45\u00b0, and air resistance"
+    },
+    {
+      "kind": "complete-code",
+      "band": "conceptual",
+      "format": "options",
+      "note": "time in the air"
+    }
+  ],
+  "images": "none",
+  "codeLanguage": "python",
+  "quizLanguage": "English",
+  "extra": "Take g = 9.8 m/s^2."
+}

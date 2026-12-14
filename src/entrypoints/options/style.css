@@ -3883,3 +3883,25 @@ input.points-input {
 .question-head > .question-actions {
   margin-left: auto;
 }
+
+/* "Powered by Decktly.app": the badge BetterColab carries, a link to Decktly. */
+.powered-by-row {
+  display: flex;
+  justify-content: center;
+  margin: 18px 0 0;
+}
+a.powered-by {
+  display: inline-flex;
+  border-radius: 7px;
+  line-height: 0;
+  opacity: 0.88;
+  transition: opacity 0.15s, transform 0.15s;
+}
+a.powered-by:hover {
+  opacity: 1;
+  transform: translateY(-1px);
+}
+a.powered-by:focus-visible {
+  outline: 2px solid #534ab7;
+  outline-offset: 2px;
+}

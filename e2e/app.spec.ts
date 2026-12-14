@@ -841,6 +841,11 @@ test('the tour runs on first open with ?tour, from Help any time, and once skipp
   for (const img of await page.locator('#view-support img').all()) {
     expect(await img.evaluate(i => (i as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   }
+  // Powered by Decktly.app, as in BetterColab: a link to Decktly, on Support and Help.
+  await expect(page.locator('#view-support a.powered-by')).toHaveAttribute('href', 'https://decktly.app');
+  await expect(page.getByRole('img', { name: 'Powered by Decktly.app' }).first()).toBeVisible();
+  await page.click('.view-tab[data-view="help"]');
+  await expect(page.locator('#view-help a.powered-by')).toBeVisible();
   await page.close();
 });
 

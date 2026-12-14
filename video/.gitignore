@@ -1,0 +1,9 @@
+# HyperFrames working files (checks, snapshots, review frames) and the rendered films, which are made again
+# from the sources here (see qtiquiz-45s/SPEC.md); the films go to YouTube, not the repository.
+.hyperframes/
+renders/
+node_modules/
+.thumbnails/
+.waveform-cache/
+# Not the generator: build/ is ignored at the root for the extension's output.
+!build/

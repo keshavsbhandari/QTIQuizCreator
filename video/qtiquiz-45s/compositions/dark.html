@@ -1,0 +1,76 @@
+<template>
+  <style>
+
+#root { position: absolute; inset: 0; overflow: hidden; background: #f4f3fb; font-family: Inter, sans-serif; }
+.cam { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
+.shot { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+.slide { position: absolute; inset: 0; clip-path: inset(0 0 0 100%); }
+.plate em { font-style: normal; color: #534ab7; }
+.later { opacity: 0; }
+.cursor { position: absolute; left: 0; top: 0; width: 72px; height: 72px; opacity: 0; z-index: 20; }
+
+.plate { position: absolute; left: 192px; bottom: 120px; max-width: 1280px; padding: 24px 36px 28px 32px; background: #fff;
+  border-radius: 18px; border-left: 10px solid #534ab7; box-shadow: 0 24px 60px -18px rgba(22,20,42,.45), 0 0 0 1px rgba(22,20,42,.06); opacity: 0; }
+.plate.top { top: 120px; bottom: auto; }
+.plate.right { left: auto; right: 150px; }
+.plate.side { left: 40px; top: 330px; bottom: auto; max-width: 340px; padding: 22px 26px 26px 24px; }
+.plate.side .t { white-space: normal; font-size: 52px; }
+.plate .k { font: 700 30px/1.2 Inter, sans-serif; color: #534ab7; letter-spacing: .01em; }
+.plate .t { margin-top: 6px; font: 900 60px/1.05 Inter, sans-serif; color: #16142a; letter-spacing: -.02em; white-space: nowrap; }
+
+
+
+  </style>
+  <div id="root" data-composition-id="dark" data-width="1920" data-height="1080">
+    <div class="cam" id="d-cam">
+      <img class="shot" id="d-canvas-light" src="assets/canvas-light.png" alt="" />
+      <img class="shot later" id="d-canvas-dark" src="assets/canvas-dark.png" alt="" />
+    </div>
+    <div class="plate top" id="d-p1"><div class="k">The dock</div><div class="t">Light or dark, <em>their</em> choice</div></div>
+    <div class="cursor" id="d-cur"><svg viewBox="0 0 24 24" width="72" height="72"><path d="M4 2.5 L4 19.5 L8.6 15.4 L11.6 22 L14.6 20.7 L11.7 14.2 L18 14.2 Z" fill="#16142a" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
+  </div>
+  <script>
+    const tl = gsap.timeline({ paused: true });
+
+  const W = 1920, H = 1080;
+  // The camera: point (cx, cy) of the frame brought to the middle at scale s, never showing past the frame's edge.
+  const camXY = (cx, cy, s) => [Math.min(0, Math.max(W - W * s, W / 2 - s * cx)), Math.min(0, Math.max(H - H * s, H / 2 - s * cy))];
+  const cam = (tl, sel, cx, cy, s, at, d) => {
+    const [x, y] = camXY(cx, cy, s);
+    tl.to(sel, { x, y, scale: s, duration: d, ease: "power2.inOut" }, at);
+  };
+  // Where a point of the frame is on screen once the camera has pushed to (cx, cy, s).
+  const after = (p, cx, cy, s) => { const [x, y] = camXY(cx, cy, s); return [p[0] * s + x, p[1] * s + y]; };
+  // One frame of the product swapped for the next: a blur swap on one stage.
+  const swap = (tl, a, b, at) => {
+    tl.fromTo(b, { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.16, ease: "power2.out" }, at);
+    if (a) tl.to(a, { opacity: 0, duration: 0.01 }, at + 0.16);
+  };
+  // A frame changed by the UI itself (a key typed, a slider moved): no blur, the UI just changes.
+  const cut = (tl, a, b, at) => { tl.set(b, { opacity: 1 }, at); if (a) tl.set(a, { opacity: 0 }, at + 0.02); };
+  const plateIn = (tl, sel, at) => tl.fromTo(sel, { opacity: 0, x: -36, filter: "blur(6px)" }, { opacity: 1, x: 0, filter: "blur(0px)", duration: 0.38, ease: "expo.out" }, at);
+  const plateOut = (tl, sel, at) => tl.to(sel, { opacity: 0, filter: "blur(6px)", duration: 0.16, ease: "power3.in" }, at);
+  // The scene's way in: the stage settles out of a blur.
+  const enter = (tl, sel) => tl.fromTo(sel, { scale: 1.04, filter: "blur(10px)" }, { scale: 1, filter: "blur(0px)", duration: 0.42, ease: "expo.out" }, 0);
+  // The pointer: in from off-frame, to the control; a press (scale), and the next state on the same frame.
+  const point = (tl, sel, from, to, at, d) => {
+    tl.set(sel, { opacity: 1, x: from[0], y: from[1], scale: 1 }, at);
+    tl.to(sel, { x: to[0] - 8, y: to[1] - 6, duration: d, ease: "power3.out" }, at);
+  };
+  const move = (tl, sel, to, at, d) => tl.to(sel, { x: to[0] - 8, y: to[1] - 6, duration: d, ease: "power1.inOut" }, at);
+  const press = (tl, sel, at) => {
+    tl.to(sel, { scale: 0.86, duration: 0.06, ease: "power2.in" }, at - 0.06);
+    tl.to(sel, { scale: 1, duration: 0.12, ease: "power2.out" }, at);
+  };
+
+
+    enter(tl, "#d-cam");
+    plateIn(tl, "#d-p1", 0.25);
+    point(tl, "#d-cur", [1980, 885.5999999999999], [1749.0, 1017.0], 0.5, 0.55);
+    press(tl, "#d-cur", 1.2);
+    swap(tl, "#d-canvas-light", "#d-canvas-dark", 1.2);
+    tl.to("#d-cur", { opacity: 0, duration: 0.15 }, 1.9);
+
+    window.__timelines["dark"] = tl;
+  </script>
+</template>

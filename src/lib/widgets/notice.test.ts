@@ -78,6 +78,8 @@ describe('the notice for students', () => {
     expect(description).toContain(`class="${NOTICE_CLASS}"`);
     expect(description).toContain(NOTICE_END);
     expect(description).toContain(DEFAULT_EXTENSION_LINK);
+    // Its last line says what it is powered by, as a plain link (Canvas keeps links, not SVG).
+    expect(description).toMatch(/<a href="https:\/\/decktly\.app"[^>]*>Powered by Decktly\.app<\/a><\/p>/);
 
     expect(unescape((await files(plain)).meta)).not.toContain(NOTICE_HEAD);
     expect(unescape((await files(quiz, { studentNotice: 'never' })).meta)).not.toContain(NOTICE_HEAD);

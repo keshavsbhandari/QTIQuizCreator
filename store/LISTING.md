@@ -15,7 +15,7 @@ Everything to paste into the Chrome Web Store developer dashboard, field by fiel
 | `screenshots/6-canvas-dark.png` | Spare: the Canvas quiz in the dark theme, from the dock, in place of any of the five | 1280×800 |
 | `promo-small-440x280.png` | Small promo tile | 440×280 |
 | `promo-marquee-1400x560.png` | Marquee promo tile | 1400×560 |
-| `../video/qtiquiz-45s/renders/qtiquiz-45s.mp4` | Not uploaded here: put it on YouTube, then paste its link in "Promo video" | 1920×1080, 45 s |
+| `../video/qtiquiz-45s/renders/qtiquiz-45s.mp4` | On YouTube: https://www.youtube.com/watch?v=bujXSdei8mE (paste in "Promo video") | 1920×1080, 45 s |
 | `../video/qtiquiz-45s-tall/renders/qtiquiz-45s-tall.mp4` | The same film for phones (YouTube Shorts, Reels, TikTok) | 1080×1920, 45 s |
 
 The screenshots and tiles are made from the built extension by `store/shots/shots.spec.ts`
@@ -153,8 +153,9 @@ The same documentation gist; questions go in its comments.
 
 **Promo video**
 
-Upload `video/qtiquiz-45s/renders/qtiquiz-45s.mp4` to YouTube (public or unlisted) and paste its link. The tall cut
-is for YouTube Shorts and other phone feeds.
+https://www.youtube.com/watch?v=bujXSdei8mE
+
+This is `video/qtiquiz-45s/renders/qtiquiz-45s.mp4`. The tall cut is for YouTube Shorts and other phone feeds.
 
 **Visibility**
 

@@ -2,7 +2,7 @@
 
 **QTIQuiz Creator** is a Chrome extension for Canvas teachers. AI helps you create your quiz: work with ChatGPT, Claude or Gemini, check and fix it beside the chat, and download a QTI zip that Canvas imports as a quiz, with colored code, equations, images and interactive parts students explore. With the extension on, the quiz looks and works better on Canvas too, for teachers and students.
 
-Version 0.5.0 · free to use at this time · no account, no server, no tracking.
+Version 0.5.1 · free to use at this time · no account, no server, no tracking.
 
 ## Contents
 

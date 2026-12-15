@@ -16,7 +16,7 @@ export const NOTICE_HEAD = 'Before you start: turn on the QTIQuiz Creator extens
 /** The last line of the notice, so it can be found whole even if Canvas drops its box. */
 export const NOTICE_END = 'This box is from QTIQuiz Creator.';
 /** Where students find the extension when the teacher gives no link of their own. */
-export const DEFAULT_EXTENSION_LINK = 'https://chromewebstore.google.com/search/QTIQuiz%20Creator';
+export const DEFAULT_EXTENSION_LINK = 'https://chromewebstore.google.com/detail/qtiquiz-creator/glhjhfoglpmmmigpafjgpfoedkophico';
 
 // The same test as quiz.ts's isOpen, here so the Canvas content script does not pull in the quiz reader.
 const isOpen = (q: { options: unknown[] }) => q.options.length === 0;

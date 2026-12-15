@@ -174,7 +174,8 @@ The extension talks to no server of its own.
 
 ## Before submitting
 
-- `DEFAULT_EXTENSION_LINK` (`src/lib/widgets/notice.ts`) is the store's search page for "QTIQuiz Creator". Once the
-  listing is live, change it to the item's own URL so the notice students see links straight to it.
+- `DEFAULT_EXTENSION_LINK` (`src/lib/widgets/notice.ts`) is the item's own store page,
+  https://chromewebstore.google.com/detail/qtiquiz-creator/glhjhfoglpmmmigpafjgpfoedkophico, so the notice students
+  see links straight to it.
 - The test instructions link `store/showcase-quiz.json` on `main`; it is there now.
 - The version is 0.5.0 (`package.json`). The store takes no new package while one is in review.

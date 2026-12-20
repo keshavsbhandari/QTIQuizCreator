@@ -12,6 +12,7 @@ export const LOOK_OFF_KEY = 'canvasLookOff';
 export const LOOK_THEME_KEY = 'canvasLookTheme';
 export const LOOK_CODE_KEY = 'canvasLookCode';
 export const LOOK_TIME_KEY = 'canvasLookTimeHidden';
+export const LOOK_WIDTH_KEY = 'canvasLookWidth';
 
 /** The parts of Canvas's take page named here, as a real Canvas draws them. */
 export const TAKE = {
@@ -47,7 +48,19 @@ const under = (scope: string, list: string[]) => list.map(s => `${scope} ${s}`).
 
 /** The summary rail's width, and the room kept between it and the questions. */
 const PANEL_WIDTH = 248;
-const PANEL_GAP = 24;
+const PANEL_GAP = 32;
+
+/** The column's width as it comes, and the narrowest it may be set to with the grip at its right edge. */
+export const COLUMN_WIDTH = 820;
+export const COLUMN_MIN = 560;
+/** Room kept at each side of the column when it is set wide: the rail at the left, the grip at the right. */
+const COLUMN_MARGIN = 64;
+
+/** A width the student set, or null for the column's own. */
+export function columnWidth(value: unknown): number | null {
+  const w = Number(value);
+  return value !== null && value !== undefined && Number.isFinite(w) && w >= COLUMN_MIN ? Math.round(w) : null;
+}
 
 export const LOOK_CSS = `
 ${L} { ${LIGHT} --qq-ui: ${UI}; }
@@ -57,13 +70,16 @@ ${L} #content, ${L} #right-side { font-family: var(--qq-ui); }
 /* While a quiz is taken, Canvas's side bar, course menu and breadcrumbs are out of the way: the quiz has the page. */
 ${L} #header.ic-app-header, ${L} #left-side, ${L} .ic-app-nav-toggle-and-crumbs { display: none !important; }
 ${L} #wrapper, ${L} #main { margin-left: 0 !important; }
+/* Canvas keeps its page to 1366px, at the left of a wider window: here the quiz has the whole window, so its
+   column stands in the middle of it. */
+${L} #wrapper, ${L} .ic-Layout-wrapper, ${L} #main { max-width: none !important; }
 ${D} .ic-app-nav-toggle-and-crumbs { border-color: var(--qq-edge) !important; }
 ${D} .ic-app-nav-toggle-and-crumbs a, ${D} #left-side a, ${D} #right-side a { color: var(--qq-text2) !important; }
 ${D} #left-side .active, ${D} #left-side a:hover { color: var(--qq-text) !important; }
 ${D} #content a { color: var(--qq-accent); }
 
 /* One central column: the quiz's header, its questions and Submit. */
-${L} #content .quiz-header, ${L} ${TAKE.form} { max-width: 820px; margin-left: auto; margin-right: auto; }
+${L} #content .quiz-header, ${L} ${TAKE.form} { max-width: var(--qq-col, ${COLUMN_WIDTH}px); margin-left: auto; margin-right: auto; }
 ${L} #content .quiz-header { box-sizing: border-box; margin-top: 8px; margin-bottom: 20px; padding: 20px 22px; border: 1px solid var(--qq-edge); border-radius: 14px;
   background: var(--qq-card); box-shadow: 0 12px 32px -20px rgba(0,0,0,.3); color: var(--qq-text2); font-size: 14px; }
 ${L} #content .quiz-header h1 { margin: 0 0 6px; color: var(--qq-text); font: 650 26px/1.25 var(--qq-ui); letter-spacing: -0.01em; }
@@ -128,7 +144,7 @@ ${L}[data-qqc-summary] #right-side-wrapper { display: none !important; }
 .qqc-panel { display: none; }
 ${L} .qqc-panel { display: block; position: fixed; z-index: 30; top: 120px; width: ${PANEL_WIDTH}px; box-sizing: border-box; padding: 16px; border: 1px solid var(--qq-edge); border-radius: 14px;
   background: var(--qq-card); box-shadow: 0 12px 32px -20px rgba(0,0,0,.3); color: var(--qq-text); font: 14px/1.4 var(--qq-ui); }
-${L} .qqc-panel[data-inline] { position: static; width: auto; max-width: 820px; margin: 0 auto 18px; }
+${L} .qqc-panel[data-inline] { position: static; width: auto; max-width: var(--qq-col, ${COLUMN_WIDTH}px); margin: 0 auto 18px; }
 ${L} .qqc-panel[data-inline] dl { grid-template-columns: repeat(3, 1fr); }
 .qqc-panel h3, .qqc-panel .label { margin: 0; color: var(--qq-accent); font: 600 11.5px/1 var(--qq-ui) !important; text-transform: uppercase; letter-spacing: .06em; }
 .qqc-panel .time { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -189,6 +205,21 @@ ${D} .qqc-switch { color: var(--qq-accent); }
 .qqc-rail [data-state="answered"] .state { color: var(--qq-good); }
 .qqc-rail [data-state="flagged"] .state { color: var(--qq-flag); }
 
+/* The grip at the right edge of the column: dragged, it sets the column's width (the left edge mirrors the right,
+   about the middle); the arrow keys too, and a double press puts back the width it comes at. */
+.qqc-wgrip { position: fixed; z-index: 31; display: grid; place-items: center; box-sizing: border-box; width: 14px; height: 48px; margin: 0; padding: 0;
+  border: 1px solid var(--qq-edge); border-radius: 999px; background: var(--qq-card); color: var(--qq-text3); cursor: ew-resize; touch-action: none;
+  opacity: .6; transition: opacity .15s, border-color .15s, color .15s; }
+.qqc-wgrip::before { content: ""; width: 2px; height: 18px; border-radius: 2px; background: currentColor; box-shadow: 4px 0 0 currentColor; translate: -2px 0; }
+.qqc-wgrip[hidden] { display: none; }
+.qqc-wgrip[data-on], .qqc-wgrip:hover, .qqc-wgrip:focus-visible, .qqc-wgrip[data-dragging] { opacity: 1; }
+.qqc-wgrip:hover, .qqc-wgrip[data-dragging] { border-color: var(--qq-accent); color: var(--qq-accent); }
+.qqc-wgrip:focus-visible { outline: 2px solid var(--qq-accent); outline-offset: 2px; }
+.qqc-wgrip .say { position: absolute; left: 50%; bottom: calc(100% + 6px); translate: -50% 0; padding: 3px 8px; border-radius: 6px; background: var(--qq-text); color: var(--qq-card);
+  font: 600 11px/1.4 ${UI}; white-space: nowrap; pointer-events: none; }
+.qqc-wgrip:not([data-dragging]) .say { display: none; }
+html[data-qqc-resizing], html[data-qqc-resizing] * { cursor: ew-resize !important; user-select: none !important; }
+
 /* The dock, bottom right; it has its own colours, since it stays when the look is off. */
 .qqc-dock { --d-card: var(--qq-card, #ffffff); --d-edge: var(--qq-edge, #e2e1dc); --d-text: var(--qq-text2, #55554f); --d-sunk: var(--qq-sunk, #f0eff3); --d-accent: var(--qq-accent, #534ab7);
   position: fixed; right: 20px; bottom: 20px; z-index: 1000; display: flex; gap: 2px; padding: 4px; border: 1px solid var(--d-edge); border-radius: 999px;
@@ -201,7 +232,7 @@ ${D} .qqc-switch { color: var(--qq-accent); }
 .qqc-dock svg { width: 18px; height: 18px; }
 
 @media (prefers-reduced-motion: reduce) {
-  ${L} ${TAKE.question} .answers .answer, .qqc-rail .line { transition: none; }
+  ${L} ${TAKE.question} .answers .answer, .qqc-rail .line, .qqc-wgrip { transition: none; }
 }
 `;
 
@@ -254,6 +285,8 @@ export interface LookChoice {
   code: LookTheme;
   /** The student hid the clock in the summary. */
   timeHidden?: boolean;
+  /** The column's width the student set with the grip, in pixels; null (or left out) for the width it comes at. */
+  width?: number | null;
 }
 
 export interface LookStore {
@@ -411,6 +444,134 @@ function startPanel(doc: Document, store: LookStore): Panel {
   };
 }
 
+interface Grip {
+  /** Puts the grip at the right edge of the column (hidden where the look is off or there is no room to set it). */
+  place(): void;
+  /** The width the student chose, as loaded. */
+  use(width: number | null): void;
+}
+
+/**
+ * The grip at the right edge of the quiz's column, as in BetterColab's notebook: dragged, the column grows or
+ * narrows about its middle; the left and right arrow keys move it by 80px, and a double press puts back the
+ * width it comes at. The width is kept, so it follows the student from quiz to quiz. `moved` is told after
+ * each change, so the rail and the summary follow the column's edges.
+ */
+function startGrip(doc: Document, store: LookStore, isOff: () => boolean, moved: () => void): Grip {
+  const win = doc.defaultView!;
+  const html = doc.documentElement;
+  const grip = doc.createElement('button');
+  grip.type = 'button';
+  grip.className = 'qqc-wgrip';
+  grip.hidden = true;
+  grip.title = 'Drag to make the quiz wider or narrower. Double-click for the usual width.';
+  grip.setAttribute('aria-label', "The quiz's width: drag, the left and right arrow keys, or double-click for the usual width");
+  const say = doc.createElement('span');
+  say.className = 'say';
+  grip.append(say);
+  doc.body.append(grip);
+  let width: number | null = null;
+  let dragging = false;
+
+  const widest = () => Math.max(COLUMN_MIN, win.innerWidth - 2 * COLUMN_MARGIN);
+  /** The column's box: the quiz's header and its form, one above the other. */
+  const column = () => {
+    const parts = [doc.querySelector('#content .quiz-header'), doc.querySelector(TAKE.form)]
+      .filter((el): el is Element => !!el)
+      .map(el => el.getBoundingClientRect())
+      .filter(r => r.width > 0);
+    if (!parts.length) return null;
+    return { left: Math.min(...parts.map(r => r.left)), right: Math.max(...parts.map(r => r.right)),
+      top: Math.min(...parts.map(r => r.top)), bottom: Math.max(...parts.map(r => r.bottom)) };
+  };
+
+  const place = () => {
+    const box = column();
+    // Where the window is too narrow to set a width, the column already takes all of it.
+    if (isOff() || !box || win.innerWidth < COLUMN_MIN + 2 * COLUMN_MARGIN) {
+      grip.hidden = true;
+      return;
+    }
+    const top = Math.max(box.top, 0);
+    const bottom = Math.min(box.bottom, win.innerHeight);
+    if (bottom - top < 60) {
+      grip.hidden = true;
+      return;
+    }
+    grip.hidden = false;
+    // Halfway down the window, kept within the part of the column that is on screen.
+    const middle = Math.min(Math.max(win.innerHeight / 2, top + 30), bottom - 30);
+    grip.style.left = `${Math.round(Math.min(win.innerWidth - 18, box.right + 8))}px`;
+    grip.style.top = `${Math.round(middle - 24)}px`;
+  };
+
+  /** Sets the column's width (null: the width it comes at), and keeps it when `keep`. */
+  const set = (to: number | null, keep: boolean) => {
+    const w = to === null ? null : Math.round(Math.min(widest(), Math.max(COLUMN_MIN, to)));
+    width = w === COLUMN_WIDTH ? null : w;
+    if (width === null) html.style.removeProperty('--qq-col');
+    else html.style.setProperty('--qq-col', `${width}px`);
+    say.textContent = width === null ? `Usual width (${COLUMN_WIDTH}px)` : `${width}px`;
+    grip.setAttribute('aria-valuenow', String(width ?? COLUMN_WIDTH));
+    if (keep) store.save({ width });
+    moved();
+    place();
+  };
+
+  grip.addEventListener('pointerdown', e => {
+    const box = column();
+    if (!box || e.button !== 0) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    dragging = true;
+    grip.setAttribute('data-dragging', '');
+    html.setAttribute('data-qqc-resizing', '');
+    const middle = (box.left + box.right) / 2;
+    // Where the grip was taken hold of, so the column does not jump to the pointer.
+    const held = e.clientX - box.right;
+    const move = (m: PointerEvent) => set(2 * (m.clientX - held - middle), false);
+    const up = () => {
+      grip.removeEventListener('pointermove', move);
+      dragging = false;
+      grip.removeAttribute('data-dragging');
+      html.removeAttribute('data-qqc-resizing');
+      set(width, true);
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up, { once: true });
+    grip.addEventListener('pointercancel', up, { once: true });
+  });
+  grip.addEventListener('dblclick', () => set(null, true));
+  grip.addEventListener('keydown', e => {
+    const by = e.key === 'ArrowRight' ? 80 : e.key === 'ArrowLeft' ? -80 : 0;
+    if (!by) return;
+    e.preventDefault();
+    const box = column();
+    set((box ? box.right - box.left : width ?? COLUMN_WIDTH) + by, true);
+  });
+  // Brought out while the pointer is over the column or near the grip.
+  doc.addEventListener('pointermove', e => {
+    if (dragging || grip.hidden) return;
+    const box = column();
+    const near = !!box && e.clientY >= box.top && e.clientY <= box.bottom && e.clientX >= box.left && e.clientX <= box.right + 40;
+    grip.toggleAttribute('data-on', near);
+  }, { passive: true });
+  grip.setAttribute('role', 'slider');
+  grip.setAttribute('aria-orientation', 'horizontal');
+  grip.setAttribute('aria-valuemin', String(COLUMN_MIN));
+  grip.setAttribute('aria-valuenow', String(COLUMN_WIDTH));
+
+  return {
+    place() {
+      grip.setAttribute('aria-valuemax', String(widest()));
+      place();
+    },
+    use(saved) {
+      set(saved, false);
+    },
+  };
+}
+
 /** Puts the look on the take page: its stylesheet, the rail, the dock, and the student's last choice. */
 export function startLook(doc: Document, options: LookOptions): Look {
   const html = doc.documentElement;
@@ -458,6 +619,12 @@ export function startLook(doc: Document, options: LookOptions): Look {
 
   // ---- the summary, for students: where Canvas's side card was ----
   const panel = isInstructorPreview(doc) ? null : startPanel(doc, options.store);
+
+  // ---- the grip that sets the column's width; the rail and the summary follow its edges ----
+  const grip = startGrip(doc, options.store, () => off, () => {
+    panel?.place();
+    place();
+  });
 
   /** The question card on this page, brought into view (one question at a time: the only one). */
   const goToCard = (card: HTMLElement) => () => {
@@ -580,6 +747,7 @@ export function startLook(doc: Document, options: LookOptions): Look {
     markCodeBlocks(doc, code);
     panel?.show(!off);
     panel?.place();
+    grip.place();
     lookButton.setAttribute('aria-pressed', String(!off));
     lookButton.title = off ? 'Turn on the QTIQuiz look' : 'Show Canvas as it is';
     lookButton.setAttribute('aria-label', lookButton.title);
@@ -610,12 +778,14 @@ export function startLook(doc: Document, options: LookOptions): Look {
     frame = win.requestAnimationFrame(() => {
       frame = 0;
       markCurrent();
+      grip.place();
     });
   };
   win.addEventListener('scroll', onScroll, { passive: true });
   win.addEventListener('resize', () => {
     panel?.place();
     place();
+    grip.place();
     markCurrent();
   });
   // Canvas marks a question answered or flagged by its class, on the card and in its list: the rail follows.
@@ -633,6 +803,7 @@ export function startLook(doc: Document, options: LookOptions): Look {
     theme = saved.theme;
     code = saved.code;
     panel?.hideTime(saved.timeHidden === true);
+    grip.use(columnWidth(saved.width));
     apply();
   });
 

@@ -79,7 +79,7 @@ function takePage(saved = '<p>Saved earlier</p>', preview = false): string {
   return `<!doctype html><html><head><title>Quiz</title><style>.screenreader-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .display_question { position: relative; } .flag_question { position: absolute; left: -30px; top: 0; display: block; width: 20px; height: 20px; }</style></head><body class="ic-app">
 <div id="application" class="ic-app"><header id="header" class="ic-app-header" style="position: fixed; left: 0; top: 0; bottom: 0; width: 84px;"></header>
-<div id="wrapper" class="ic-Layout-wrapper" style="margin-left: 84px;"><div class="ic-app-nav-toggle-and-crumbs no-print"><button type="button" id="courseMenuToggle">☰</button><nav aria-label="breadcrumbs"><a href="/courses/1">Course</a> › <a href="/courses/1/quizzes">Quizzes</a></nav></div><div id="not_right_side" style="display: flex;"><div id="content" class="ic-Layout-contentMain" style="flex: 1; padding: 24px 48px;">${instructions}
+<div id="wrapper" class="ic-Layout-wrapper" style="margin-left: 84px; max-width: 1366px;"><div class="ic-app-nav-toggle-and-crumbs no-print"><button type="button" id="courseMenuToggle">☰</button><nav aria-label="breadcrumbs"><a href="/courses/1">Course</a> › <a href="/courses/1/quizzes">Quizzes</a></nav></div><div id="not_right_side" style="display: flex;"><div id="content" class="ic-Layout-contentMain" style="flex: 1; padding: 24px 48px;">${instructions}
 <form id="submit_quiz_form" class="all_questions"><div id="questions" class="assessing">${explorer}${code}${page}${spacer}${math}</div>
 <div class="form-actions"><span id="last_saved_indicator"></span><button type="button" id="submit_quiz_button" class="btn submit_button quiz_submit">Submit Quiz</button></div></form></div>
 ${sideCard([1, 2, 3, 4, 9], preview)}</div></div></div>
@@ -153,7 +153,7 @@ function onePage(current: number, locked = false): string {
 .display_question { position: relative; } .flag_question { position: absolute; left: -30px; top: 0; display: block; width: 20px; height: 20px; }
 #not_right_side { display: flex; } #content { flex: 1; } #right-side-wrapper { width: 260px; }</style></head><body class="ic-app">
 <div id="application" class="ic-app"><header id="header" class="ic-app-header" style="position: fixed; left: 0; top: 0; bottom: 0; width: 84px;"></header>
-<div id="wrapper" class="ic-Layout-wrapper" style="margin-left: 84px;"><div id="not_right_side"><div id="content" class="ic-Layout-contentMain" style="padding: 24px 48px;">
+<div id="wrapper" class="ic-Layout-wrapper" style="margin-left: 84px; max-width: 1366px;"><div id="not_right_side"><div id="content" class="ic-Layout-contentMain" style="padding: 24px 48px;">
 <header class="quiz-header"><h1>Week 5</h1></header>
 <form id="submit_quiz_form" class="one_question_at_a_time${locked ? ' cant_go_back' : ''}${current === 13 ? ' last_page' : ''}"><div id="questions" class="assessing">${card}
 <div class="button-container clearfix">${prev}${next}</div></div>
@@ -493,6 +493,51 @@ test('the take page gets the QTIQuiz look: question cards, a rail of the questio
   // Submit sits in the middle, under the questions.
   const middle = (box: { x: number; width: number } | null) => box!.x + box!.width / 2;
   expect(Math.abs(middle(await page.locator('#submit_quiz_button').boundingBox()) - middle(await page.locator('#questions').boundingBox()))).toBeLessThan(2);
+  await page.close();
+});
+
+test('the quiz stands in the middle of a wide window, and the grip at its right edge sets its width', async () => {
+  const page = await open();
+  // Canvas keeps its page to 1366px: the quiz is not held to the left of a wider window.
+  await page.setViewportSize({ width: 2000, height: 1000 });
+  const middle = (box: { x: number; width: number } | null) => box!.x + box!.width / 2;
+  const questions = page.locator('#questions');
+  await expect.poll(async () => Math.abs(middle(await questions.boundingBox()) - 1000)).toBeLessThan(2);
+  expect((await questions.boundingBox())!.width).toBe(820);
+  // The grip at the right edge: dragged 100px out, the column grows by 200px about its middle.
+  const grip = page.getByRole('slider', { name: /quiz's width/ });
+  await expect(grip).toBeVisible();
+  const at = (await grip.boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(at.x + at.width / 2 + 50, at.y + at.height / 2, { steps: 3 });
+  await page.mouse.move(at.x + at.width / 2 + 100, at.y + at.height / 2, { steps: 3 });
+  await expect(grip.locator('.say')).toHaveText('1020px');
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/canvas-width.png` });
+  await page.mouse.up();
+  await expect.poll(async () => (await questions.boundingBox())!.width).toBe(1020);
+  expect(Math.abs(middle(await questions.boundingBox()) - 1000)).toBeLessThan(2);
+  // The summary moves out with the column's edge, and the grip with it.
+  const panel = page.locator('.qqc-panel');
+  expect((await panel.boundingBox())!.x).toBeGreaterThan((await questions.boundingBox())!.x + 1020);
+  expect((await grip.boundingBox())!.x).toBeGreaterThan((await questions.boundingBox())!.x + 1020);
+  // The arrow keys move it too; the width is kept from quiz to quiz.
+  await grip.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(async () => (await questions.boundingBox())!.width).toBe(940);
+  await page.reload();
+  await expect(page.locator('qqc-interactive')).toHaveCount(3);
+  await expect.poll(async () => (await questions.boundingBox())!.width).toBe(940);
+  // A double press puts back the usual width.
+  await grip.dblclick();
+  await expect.poll(async () => (await questions.boundingBox())!.width).toBe(820);
+  await page.reload();
+  await expect.poll(async () => (await questions.boundingBox())!.width).toBe(820);
+  // With the look off, no grip.
+  await page.getByRole('button', { name: 'Show Canvas as it is' }).click();
+  await expect(grip).toBeHidden();
+  await page.getByRole('button', { name: 'Turn on the QTIQuiz look' }).click();
+  await expect(grip).toBeVisible();
   await page.close();
 });
 

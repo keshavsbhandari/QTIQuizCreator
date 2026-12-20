@@ -23,7 +23,7 @@ The screenshots and tiles are made from the built extension by `store/shots/shot
 `store/showcase-quiz.json`. The films are made the same way: `video/capture/capture.spec.ts` takes the screens, and
 `video/build/gen.py` writes the two HyperFrames projects (see `video/qtiquiz-45s/SPEC.md`).
 
-Upload the package made by `npm run zip` (in `.output/`, `qti-quiz-creator-0.5.1-chrome.zip`). It runs the check
+Upload the package made by `npm run zip` (in `.output/`, `qti-quiz-creator-0.5.2-chrome.zip`). It runs the check
 that the package loads no remote code.
 
 ## Store listing
@@ -178,4 +178,4 @@ The extension talks to no server of its own.
   https://chromewebstore.google.com/detail/qtiquiz-creator/glhjhfoglpmmmigpafjgpfoedkophico, so the notice students
   see links straight to it.
 - The test instructions link `store/showcase-quiz.json` on `main`; it is there now.
-- The version is 0.5.1 (`package.json`). The store takes no new package while one is in review.
+- The version is 0.5.2 (`package.json`). The store takes no new package while one is in review.

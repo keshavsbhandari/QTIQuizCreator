@@ -49,11 +49,11 @@ Needs Node.js 20 or later.
 ```bash
 npm install
 npm run dev        # Chrome with the extension loaded and live reload
-npm run build      # production build in .output/chrome-mv3
-npm run zip        # store zip in .output/
+npm run build      # production build in dist/, and the same in .output/chrome-mv3 for the tests
+npm run zip        # store zip in .output/; refreshes dist/ too
 ```
 
-To load a build by hand: open `chrome://extensions`, turn on Developer mode, choose **Load unpacked**, and pick `.output/chrome-mv3`.
+To load a build by hand: open `chrome://extensions`, turn on Developer mode, choose **Load unpacked**, and pick `dist` (or `.output/chrome-mv3`, the same build). After a new build, press the reload button on its card there.
 
 ## Test
 

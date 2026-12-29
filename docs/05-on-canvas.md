@@ -11,7 +11,7 @@ With the extension on, Canvas quiz pages get more, for students taking a quiz an
   - a **custom page**: the teacher's own HTML, CSS and JavaScript.
 - **The answer editor** for written answers in Classic Quizzes: headings, lists, checklists, quotes, code blocks with highlighting, tables, inline and block equations, `/` for blocks and Markdown shortcuts. It writes into Canvas's own answer box as the student types, so Canvas saves and submits as usual. **＋ Values** puts what the student set in the interactive part into the answer. **Use Canvas's editor instead** switches back at any time.
 - **Equations** Canvas left as LaTeX are drawn, and code blocks get **Copy**.
-- **The look:** one column of question cards, a rail of ticks at the left (one per question; point at it to see their names, press one to go there), and a summary of time and progress in place of Canvas's side card. The dock at the bottom right switches the page between light and dark, code between bright and dark, or shows Canvas as it is. The choice is kept from quiz to quiz.
+- **The look:** one column of question cards, a rail of ticks at the left (one per question; point at it to see their names, press one to go there), and a summary of time and progress in place of Canvas's side card. The dock at the bottom right switches the page between light and dark, code between bright and dark, or shows Canvas as it is. The grip at the right edge of the quiz sets its width: drag it, or use the left and right arrow keys; double-click it for the usual width. These choices are kept from quiz to quiz.
 
 Without the extension, each interactive part shows as a short note and Canvas's own answer box is used, so every question can still be answered.
 

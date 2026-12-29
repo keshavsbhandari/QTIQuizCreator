@@ -1,6 +1,6 @@
 # QTIQuiz Creator Privacy Policy
 
-Last updated: 2026-12-13
+Last updated: 2026-12-29
 
 QTIQuiz Creator is a Chrome extension for teachers who use Canvas. It writes a prompt for ChatGPT, Claude or Gemini, takes the quiz the chat writes back, lets the teacher check and edit it, and downloads it as a QTI zip that Canvas imports. With the extension on, Canvas quiz pages also get interactive parts, an answer editor and a cleaner look, for teachers and students.
 
@@ -16,7 +16,7 @@ It runs in your browser. It has no server of its own, no account, no analytics a
 
 Everything the extension keeps stays in your browser, on your device:
 
-- **The extension's storage** (`chrome.storage.local`): your settings (code style, scoring, export options), the quiz you are working on and its step 1 settings, your saved settings, the quizzes kept under **Saved**, the Canvas addresses you added, and your choices for the Canvas page's look (light or dark, code bright or dark, the time shown or hidden, the look on or off).
+- **The extension's storage** (`chrome.storage.local`): your settings (code style, scoring, export options), the quiz you are working on and its step 1 settings, your saved settings, the quizzes kept under **Saved**, the Canvas addresses you added, and your choices for the Canvas page's look (light or dark, code bright or dark, the time shown or hidden, the quiz's width, the look on or off).
 - **The extension's database** (IndexedDB): pictures you upload or that the chat made for a question.
 - **Session storage**: a quiz on its way from a chat to the app, and a picture request waiting for its picture. The browser clears these when it closes.
 - **Local storage** on the extension's own pages: small display choices, such as the theme, whether you took the tour, and your **Try it** choices. On Canvas's site: whether you prefer Canvas's own editor to the extension's.

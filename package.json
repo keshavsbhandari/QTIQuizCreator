@@ -7,8 +7,8 @@
   "license": "MIT",
   "scripts": {
     "dev": "wxt",
-    "build": "wxt build && node scripts/check-no-remote-code.mjs",
-    "zip": "wxt zip && node scripts/check-no-remote-code.mjs",
+    "build": "wxt build && node scripts/check-no-remote-code.mjs && node scripts/copy-to-dist.mjs",
+    "zip": "wxt zip && node scripts/check-no-remote-code.mjs && node scripts/copy-to-dist.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "npm run build && playwright test",
